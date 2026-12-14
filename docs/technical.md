@@ -36,6 +36,10 @@ Maestro is a .NET desktop app. Its UI is plain HTML/CSS/JS embedded in the exe a
   is the one playing (a video in your browser, say), the keys go to that app as usual.
 - **Home and autoplay** use Spotify song radio, YouTube Mix, and SoundCloud related tracks.
 - **Your data** (settings, playlists, and liked songs) is stored as JSON in `%APPDATA%\Maestro`.
+- **Updates.** Maestro checks GitHub's latest release every few hours ([Updater.cs](../src/Maestro/Updater.cs)). The
+  **Update** button downloads the release's exe next to the running one and checks it against the size and SHA-256
+  GitHub lists. It then renames the running exe aside, puts the new one in its place, and restarts. Builds from source
+  don't update themselves.
 
 ## Installer options
 

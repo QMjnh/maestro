@@ -16,6 +16,7 @@ static class Program
         if (args is ["mcp", ..]) return Agent.ServeMcp().GetAwaiter().GetResult();
         if (args is ["agent", .. var rest]) return Agent.RunCommand(rest).GetAwaiter().GetResult();
 
+        Updater.WaitForPrevious(args);
         // One Maestro at a time: a second launch just brings the first window forward.
         using var mutex = new Mutex(true, "Maestro.SingleInstance", out bool isFirst);
         if (!isFirst)
@@ -24,6 +25,7 @@ static class Program
             return 0;
         }
 
+        Updater.CleanUp();
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         return 0;

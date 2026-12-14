@@ -275,6 +275,14 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
             case ("DELETE", _) when path.StartsWith("/api/playlists/"):
                 Store.DeletePlaylist(path["/api/playlists/".Length..]);
                 return new { ok = true };
+
+            // Maestro's own updates from GitHub releases (Updater.cs).
+            case ("GET", "/api/update"):
+                return await Updater.Status(force: query["check"] == "1");
+
+            case ("POST", "/api/update"):
+                Updater.Install();
+                return await Updater.Status();
         }
         throw new KeyNotFoundException("Not found");
     }

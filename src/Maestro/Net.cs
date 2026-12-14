@@ -34,7 +34,8 @@ static class Net
         Timeout = TimeSpan.FromMinutes(5),
     };
 
-    public static async Task DownloadFile(string url, string destination, CancellationToken ct = default)
+    /// <param name="progress">Called with the bytes written so far, as they arrive.</param>
+    public static async Task DownloadFile(string url, string destination, Action<long>? progress = null, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.TryAddWithoutValidation("User-Agent", UA);
@@ -43,7 +44,13 @@ static class Net
             throw new UpstreamException($"{req.RequestUri!.Host} responded {(int)res.StatusCode}", (int)res.StatusCode);
         await using var input = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using var output = File.Create(destination);
-        await input.CopyToAsync(output, ct).ConfigureAwait(false);
+        var buffer = new byte[81920];
+        long done = 0;
+        for (int n; (n = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0;)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+            progress?.Invoke(done += n);
+        }
     }
 
     public static Task<string> GetText(string url, IDictionary<string, string>? headers = null) =>
