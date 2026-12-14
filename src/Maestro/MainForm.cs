@@ -180,6 +180,10 @@ sealed class MainForm : Form
 
     CoreWebView2WebResourceResponse StaticFile(string path)
     {
+        if (path == "/saved.js")
+            return env!.CreateWebResourceResponse(
+                new MemoryStream(Encoding.UTF8.GetBytes(Store.PageDataScript())), 200, "OK",
+                "Content-Type: text/javascript; charset=utf-8\r\nCache-Control: no-store");
         var name = "wwwroot/" + (path == "/" ? "index.html" : path.TrimStart('/'));
         var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
         if (stream == null) return env!.CreateWebResourceResponse(new MemoryStream(), 404, "Not Found", "");
