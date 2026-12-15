@@ -47,6 +47,9 @@ irm https://raw.githubusercontent.com/QMjnh/maestro/main/install.ps1 | iex
 ```
 
 Run the same line again to update. Uninstall from **Settings › Apps** in Windows.
+
+**Updates:** when a new version is out, an **Update** button appears in Maestro's sidebar. One click downloads it and
+restarts Maestro.
 Installer options are in the [technical guide](docs/technical.md#installer-options).
 
 **First launch:** if Spotify is already open, Maestro asks once to restart it. From then on, Maestro starts Spotify

@@ -24,6 +24,7 @@
         <ul class="playlist-nav" id="playlistNav"></ul>
         <div class="sidebar-foot">
           <div class="status" id="spotifyStatus"></div>
+          <button class="nav-item update" id="updateBtn" hidden><span data-icon="download"></span><span id="updateLabel"></span></button>
           <button class="nav-item" id="openSettings"><span data-icon="settings"></span>Settings</button>
         </div>
       </aside>
@@ -170,6 +171,14 @@
           </div>
           <p class="hint access-summary" id="settingsAccessSummary"></p>
           <div class="access-caps" id="settingsAccessCaps" hidden></div>
+        </section>
+
+        <section>
+          <h3>About</h3>
+          <div class="setting-row">
+            <span class="hint" id="updateStatus"></span>
+            <button type="button" class="btn ghost" id="updateCheck">Check for updates</button>
+          </div>
         </section>
 
         <div class="modal-actions">

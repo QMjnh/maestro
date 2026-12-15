@@ -43,6 +43,7 @@ sealed class MainForm : Form
         youTubeHost.SendToBack();
         Load += async (_, _) => await InitWebView();
         FormClosing += (_, _) => { SavePlacement(); mediaKeys?.Dispose(); media?.Dispose(); chat.Dispose(); spotify.OnAppExit(); spotify.Dispose(); youTubePage?.Dispose(); };
+        Updater.Installed += RestartInto;
         _ = spotify.Prewarm(Store.GetSettings().SpotifyExePath);
     }
 
@@ -116,6 +117,20 @@ sealed class MainForm : Form
         agent.Start();
         await core.AddScriptToExecuteOnDocumentCreatedAsync(Program.Resource("normalizer.js"));
         core.Navigate(Origin + "/index.html");
+    }
+
+    /// <summary>An update is in place (Updater.cs): start it, and close so it can take over.</summary>
+    void RestartInto(string exe)
+    {
+        try
+        {
+            BeginInvoke(() =>
+            {
+                Process.Start(new ProcessStartInfo(exe, $"--after-update {Environment.ProcessId}") { UseShellExecute = true })?.Dispose();
+                Close();
+            });
+        }
+        catch (InvalidOperationException) { } // already closing
     }
 
     /// <summary>Hardware media key / Windows media overlay button, from any thread.</summary>

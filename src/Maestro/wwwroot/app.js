@@ -115,6 +115,7 @@ const ICONS = {
   compose: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M18.4 3.6a2 2 0 0 1 2.8 2.8L12 15.6 8.5 16.5l.9-3.5z"/>',
   check: '<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5"/>',
   chevronDown: '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/>',
+  download: '<path d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM5 19h14v2H5z"/>',
   shield: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/>',
 };
 
@@ -2322,6 +2323,7 @@ async function openSettings() {
   }
   $('#exePathInput').placeholder = state.status?.spotify?.exe || 'Auto-detect (%APPDATA%\\Spotify\\Spotify.exe)';
   $('#normalizeToggle').checked = P.normalize;
+  checkUpdate();
   const saveAccess = await setupSettingsAccess();
   const dlg = $('#settingsDialog');
   dlg.returnValue = '';
@@ -2342,6 +2344,60 @@ async function openSettings() {
       toast(err.message, { error: true });
     }
   };
+}
+
+// ===========================================================================
+// Updates (Updater.cs)
+// ===========================================================================
+
+let update = null; // /api/update: { current, latest, available, canInstall, page, phase, progress, error }
+
+/** Asks whether there's a newer release. The server only goes to GitHub every few hours unless forced. */
+async function checkUpdate({ force = false } = {}) {
+  try {
+    update = await api('/api/update' + (force ? '?check=1' : ''));
+  } catch (err) {
+    if (force) toast(`Couldn't check for updates: ${err.message}`, { error: true });
+  }
+  renderUpdate();
+}
+
+function renderUpdate() {
+  const u = update;
+  const btn = $('#updateBtn');
+  btn.hidden = !u?.available;
+  btn.disabled = u?.phase !== 'idle';
+  $('#updateLabel').textContent =
+    u?.phase === 'downloading' ? `Downloading… ${Math.round(u.progress * 100)}%`
+    : u?.phase === 'restarting' ? 'Restarting…'
+    : `Update to ${u?.latest}`;
+  $('#updateStatus').textContent = !u ? ''
+    : u.available ? `Maestro ${u.current}. Version ${u.latest} is available.`
+    : `Maestro ${u.current}. You're up to date.`;
+}
+
+/** Downloads the newer release and restarts into it, or opens its page when this copy can't update itself. */
+async function installUpdate() {
+  if (!update?.available) return;
+  if (!update.canInstall) return void window.open(update.page);
+  const ok = await confirmDialog(
+    `Update to Maestro ${update.latest}?`,
+    'Maestro downloads the update, then restarts. Playback stops for a moment, and your queue is kept.',
+    'Update and restart',
+  );
+  if (!ok) return;
+  try {
+    update = await api('/api/update', { method: 'POST' });
+  } catch (err) {
+    return toast(err.message, { error: true });
+  }
+  renderUpdate();
+  while (update.phase === 'downloading') {
+    await sleep(400);
+    update = await api('/api/update').catch(() => update);
+    renderUpdate();
+  }
+  if (update.error) toast(`Couldn't update: ${update.error}`, { error: true, ms: 8000 });
 }
 
 // ===========================================================================
@@ -2464,6 +2520,8 @@ function wire() {
     if (pl) go({ name: 'playlist', id: pl.id });
   };
   $('#openSettings').onclick = openSettings;
+  $('#updateBtn').onclick = installUpdate;
+  $('#updateCheck').onclick = () => checkUpdate({ force: true });
   $('#spotifyStatus').onclick = () => {
     const s = state.status?.spotify;
     if (s?.needsRestart) restartSpotify();
@@ -2637,6 +2695,8 @@ function boot() {
   loadFavorites();
   loadPlaylists().then(() => loadHome());
   refreshStatus().then(paintHome);
+  setTimeout(checkUpdate, 5000);
+  setInterval(checkUpdate, 60 * 60 * 1000);
   setInterval(() => {
     if (P.engine !== 'spotify') {
       refreshStatus();

@@ -208,6 +208,14 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
                 return updated;
             }
 
+            // Maestro's own updates from GitHub releases (Updater.cs).
+            case ("GET", "/api/update"):
+                return await Updater.Status(force: query["check"] == "1");
+
+            case ("POST", "/api/update"):
+                Updater.Install();
+                return await Updater.Status();
+
             // The Agent panel (AgentChat.cs). Replies stream back as {chat: event} web messages.
             case ("GET", "/api/chat"):
                 return await chat.List();
