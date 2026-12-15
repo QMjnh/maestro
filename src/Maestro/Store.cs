@@ -21,17 +21,56 @@ static class Store
 
     static Store() => Directory.CreateDirectory(Dir);
 
+    /// <summary>
+    /// A saved file, or <paramref name="fallback"/> if there isn't one. A file that won't parse is set aside as
+    /// name.corrupt-(time) and the copy from before the last save (name.bak) is used instead, so the next save can't
+    /// write an empty list over the user's playlists. A file that can't be opened throws for the same reason.
+    /// </summary>
     static T Read<T>(string name, T fallback)
     {
-        try { return JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(Dir, name)), Json) ?? fallback; }
-        catch (Exception e) when (e is IOException or JsonException) { return fallback; }
+        var path = Path.Combine(Dir, name);
+        try { return Parse<T>(path) ?? fallback; }
+        catch (FileNotFoundException) { return fallback; }
+        catch (JsonException)
+        {
+            File.Move(path, $"{path}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}");
+            if (!File.Exists(path + ".bak")) return fallback;
+            File.Copy(path + ".bak", path);
+            try { return Parse<T>(path) ?? fallback; }
+            catch (JsonException)
+            {
+                File.Delete(path); // only a copy: the bad .bak stays for a look
+                return fallback;
+            }
+        }
+    }
+
+    static T? Parse<T>(string path)
+    {
+        // Antivirus and backup tools can hold a file open for a moment.
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json); }
+            catch (IOException e) when (e is not (FileNotFoundException or DirectoryNotFoundException) && attempt < 5)
+            {
+                Thread.Sleep(100);
+            }
+        }
     }
 
     static void Write<T>(string name, T value)
     {
         var path = Path.Combine(Dir, name);
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value, Json));
-        File.Move(path + ".tmp", path, overwrite: true);
+        var tmp = path + ".tmp";
+        // On disk before it replaces the old file, so a power cut can't leave a half-written one in its place.
+        using (var file = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(file, value, Json);
+            file.Flush(flushToDisk: true);
+        }
+        // The file it replaces becomes name.bak, which Read falls back to.
+        if (File.Exists(path)) File.Replace(tmp, path, path + ".bak");
+        else File.Move(tmp, path);
     }
 
     // ---- settings ------------------------------------------------------------
@@ -59,7 +98,11 @@ static class Store
 
     public static Settings GetSettings()
     {
-        lock (Gate) return settings ??= Read("settings.json", new Settings());
+        lock (Gate)
+        {
+            try { return settings ??= Read("settings.json", new Settings()); }
+            catch (IOException) { return new Settings(); } // locked: defaults for now, and try again next time
+        }
     }
 
     public static void SaveSettings(Settings s)
@@ -165,6 +208,29 @@ static class Store
             Write("favorites.json", all);
             return all;
         }
+    }
+
+    // ---- player state and listening history ----------------------------------------------
+
+    // Saved by the UI as it is (app.js): "player" is the queue and player options, "listens" the listening history.
+    static readonly string[] PageData = ["player", "listens"];
+
+    /// <summary>The UI's saved data, as a script that sets window.maestroSaved before app.js runs.</summary>
+    public static string PageDataScript()
+    {
+        var saved = new JsonObject();
+        foreach (var key in PageData)
+        {
+            try { lock (Gate) saved[key] = Read<JsonNode?>(key + ".json", null); }
+            catch (IOException) { } // can't open it: start empty this time, the file stays as it is
+        }
+        return $"window.maestroSaved = {saved.ToJsonString()};";
+    }
+
+    public static void SavePageData(string key, JsonNode? value)
+    {
+        if (!PageData.Contains(key)) throw new KeyNotFoundException($"No saved data called {key}");
+        lock (Gate) Write(key + ".json", value);
     }
 
     static Track? CleanTrack(JsonNode? n)

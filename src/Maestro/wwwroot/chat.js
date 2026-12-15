@@ -3,7 +3,7 @@
    MCP. AgentChat.cs runs the agent over ACP and streams its replies here as {chat: event} messages. This file draws
    the conversation and the agent / model / effort pickers, and keeps the chat between runs. */
 
-const chatSaved = JSON.parse(localStorage.getItem('maestro.agent') || '{}');
+const chatSaved = fromStorage('maestro.agent') || {};
 const chat = {
   open: !!chatSaved.open,
   agent: chatSaved.agent || 'claude-acp',

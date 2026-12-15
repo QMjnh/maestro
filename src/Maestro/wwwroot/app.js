@@ -150,8 +150,53 @@ function itemLink(item) {
 // State
 // ===========================================================================
 
-// 'duet.state' is the key from before the app was renamed.
-const saved = JSON.parse(localStorage.getItem('maestro.state') || localStorage.getItem('duet.state') || '{}');
+/** A value kept in localStorage, or null if it's missing or unreadable. */
+function fromStorage(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+/** Saves to %APPDATA%\Maestro (Store.cs) shortly after the last change, one request at a time. */
+function saver(key) {
+  let timer = 0;
+  let writing = false;
+  let pending = null;
+  let failed = false;
+  const flush = async () => {
+    if (writing) return;
+    writing = true;
+    while (pending) {
+      const body = pending();
+      pending = null;
+      try {
+        await api(`/api/saved/${key}`, { method: 'PUT', body });
+        failed = false;
+      } catch (err) {
+        if (!failed) toast(`Couldn't save: ${err.message}`, { error: true });
+        failed = true;
+      }
+    }
+    writing = false;
+  };
+  // Takes a function so the value is read when it's sent, not when it changed.
+  return (value) => {
+    pending = value;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 200);
+  };
+}
+
+// The queue and listening history, from Store.cs (saved.js). Older versions kept them in localStorage ('duet.state'
+// is from before the app was renamed); boot() copies them over.
+const savedData = window.maestroSaved || {};
+const legacy = {
+  player: savedData.player == null ? (fromStorage('maestro.state') ?? fromStorage('duet.state')) : null,
+  listens: savedData.listens == null ? fromStorage('maestro.listens') : null,
+};
+const saved = savedData.player ?? legacy.player ?? {};
 
 const state = {
   view: { name: 'home' },
@@ -170,7 +215,7 @@ const state = {
     scLists: null,
     spotify: null, // your own Spotify home feed, as rows of cards
     at: 0,
-    ...JSON.parse(localStorage.getItem('maestro.home') || '{}'),
+    ...fromStorage('maestro.home'),
   },
   search: { q: '', filter: 'all', results: { spotify: null, youtube: null, soundcloud: null }, resolved: null, busy: false },
   status: null,
@@ -198,21 +243,20 @@ const P = {
 };
 if (P.index >= P.queue.length) P.index = P.queue.length - 1;
 
+const playerState = () => ({
+  queue: P.queue,
+  index: P.index,
+  shuffle: P.shuffle,
+  repeat: P.repeat,
+  volume: P.volume,
+  muted: P.muted,
+  normalize: P.normalize,
+  unshuffled: P.unshuffled,
+  autoplay: P.autoplay,
+});
+const savePlayer = saver('player');
 function persist() {
-  localStorage.setItem(
-    'maestro.state',
-    JSON.stringify({
-      queue: P.queue,
-      index: P.index,
-      shuffle: P.shuffle,
-      repeat: P.repeat,
-      volume: P.volume,
-      muted: P.muted,
-      normalize: P.normalize,
-      unshuffled: P.unshuffled,
-      autoplay: P.autoplay,
-    }),
-  );
+  savePlayer(playerState);
 }
 
 const current = () => P.queue[P.index] || null;
@@ -1620,7 +1664,8 @@ const LISTENS_MAX = 200;
 const HOME_SEEDS = 5;
 
 // Newest first; one entry per song with a play count.
-const listens = JSON.parse(localStorage.getItem('maestro.listens') || '[]');
+const listens = (Array.isArray(savedData.listens) && savedData.listens) || (Array.isArray(legacy.listens) && legacy.listens) || [];
+const saveListens = saver('listens');
 
 function countListen() {
   const item = current();
@@ -1630,7 +1675,7 @@ function countListen() {
   const plays = i >= 0 ? listens.splice(i, 1)[0].plays : 0;
   listens.unshift({ ...stripEntry(item), plays: plays + 1 });
   listens.length = Math.min(listens.length, LISTENS_MAX);
-  localStorage.setItem('maestro.listens', JSON.stringify(listens));
+  saveListens(() => listens);
 }
 
 /** The name to show for a song's artist; YouTube channels look like "DaftPunkVEVO" / "Daft Punk - Topic" / "Daft Punk Official". */
@@ -2582,6 +2627,9 @@ function wire() {
 
 function boot() {
   wire();
+  // Carry over what an older version kept in localStorage. It stays there too, so going back to that version works.
+  if (legacy.player) persist();
+  if (legacy.listens) saveListens(() => listens);
   loadYouTube();
   loadSoundCloud();
   renderAll();
