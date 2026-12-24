@@ -1005,7 +1005,7 @@ function removeFromQueue(i) {
   if (i < P.index) P.index--;
   else if (i === P.index) {
     if (P.queue.length) {
-      const wasPlaying = P.playing;
+      const wasPlaying = P.playing || P.loading;
       P.index = Math.min(P.index, P.queue.length - 1);
       if (wasPlaying) playIndex(P.index);
       else {
@@ -1014,8 +1014,10 @@ function removeFromQueue(i) {
         P.engine = null;
       }
     } else {
+      P.token++; // it may still be starting
       stopEngine(null);
-      Object.assign(P, { index: -1, engine: null, loaded: false, playing: false, position: 0, duration: 0 });
+      setNote('');
+      Object.assign(P, { index: -1, engine: null, loaded: false, playing: false, loading: false, position: 0, duration: 0 });
     }
   }
   persist();
