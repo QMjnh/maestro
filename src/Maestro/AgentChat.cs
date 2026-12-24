@@ -632,8 +632,12 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
             throw new InvalidOperationException($"Timed out installing {info.Name}.");
         }
         if (proc.ExitCode != 0)
-            throw new InvalidOperationException($"Couldn't install {info.Name}: {(await errors).Trim().Split('\n')[^1]}");
+            throw new InvalidOperationException($"Couldn't install {info.Name}: {(NpmError().Match(await errors) is { Success: true } m ? m.Groups[1].Value : $"npm stopped with code {proc.ExitCode}")}");
     }
+
+    // npm's first line that says what went wrong, after its error codes and paths.
+    [GeneratedRegex(@"^npm (?:ERR!|error) (?!code |syscall |errno |path |dest |command )(.+?)\r?$", RegexOptions.Multiline)]
+    private static partial Regex NpmError();
 
     static string SafeSegment(string s) =>
         string.Concat(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_'));
