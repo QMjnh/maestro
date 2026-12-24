@@ -52,7 +52,7 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
                     await spotify.Ensure(settings.SpotifyExePath);
                     return new JsonObject { ["items"] = await spotify.Call("search", q, 25) };
                 }
-                if (query["source"] == "youtube") return new { items = await YouTube.Search(q, settings.YoutubeApiKey) };
+                if (query["source"] == "youtube") return new { items = await YouTube.Search(q) };
                 if (query["source"] == "soundcloud") return new { items = await SoundCloud.Search(q) };
                 throw new BadRequest("source must be spotify, youtube, or soundcloud");
             }
@@ -63,7 +63,7 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
                 var id = query["id"] ?? "";
                 if (id.Length == 0) throw new BadRequest("id is required");
                 var duration = long.TryParse(query["duration"], out var ms) && ms > 0 ? ms : (long?)null;
-                return new { items = await YouTube.EmbeddableCopies(id, query["title"] ?? "", query["artist"] ?? "", duration, settings.YoutubeApiKey) };
+                return new { items = await YouTube.EmbeddableCopies(id, query["title"] ?? "", query["artist"] ?? "", duration) };
             }
 
             // Recommendations to keep playing after the queue runs out.
@@ -96,7 +96,7 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
                 }
 
             case ("GET", "/api/home/chart"):
-                return new { items = await YouTube.Chart(settings.YoutubeApiKey) };
+                return new { items = await YouTube.Chart() };
 
             case ("GET", "/api/home/featured"):
                 return new { items = await SpotifyLinks.Featured() };
@@ -125,10 +125,10 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
                 {
                     if (yt.Kind == YouTube.Kind.Video)
                     {
-                        var item = await YouTube.Video(yt.Id, settings.YoutubeApiKey);
+                        var item = await YouTube.Video(yt.Id);
                         return new { title = item.Title, items = new[] { item } };
                     }
-                    var (title, items) = await YouTube.Playlist(yt.Id, settings.YoutubeApiKey);
+                    var (title, items) = await YouTube.Playlist(yt.Id);
                     return new { title, items };
                 }
                 if (SoundCloud.IsUrl(url))

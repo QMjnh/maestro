@@ -96,7 +96,6 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .badge.soundcloud { color: var(--soundcloud); background: #ff550018; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
 .dot.spotify { background: var(--spotify); }
-.dot.youtube { background: var(--youtube); }
 .dot.soundcloud { background: var(--soundcloud); }
 
 /* ---- main views -------------------------------------------------------- */

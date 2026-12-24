@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using static Maestro.WinRt;
+using Windows.Media.Control;
 
 namespace Maestro;
 
@@ -13,133 +13,68 @@ namespace Maestro;
 ///
 /// Each key goes where Windows would have sent it: the current media session. That's Maestro (or the Spotify it drives)
 /// most of the time; when another app is current (a video in a browser), the key is passed on to that app's session.
-/// Talks directly to the WinRT COM interfaces (WinRt.cs), like MediaControls.
 /// </summary>
-sealed unsafe class MediaKeys : IDisposable
+sealed class MediaKeys : IDisposable
 {
     public const int WM_HOTKEY = 0x0312;
     const uint MOD_NOREPEAT = 0x4000;
-    const int VK_MEDIA_NEXT_TRACK = 0xB0, VK_MEDIA_PREV_TRACK = 0xB1, VK_MEDIA_STOP = 0xB2, VK_MEDIA_PLAY_PAUSE = 0xB3;
     const int IdBase = 0x4D00; // hotkey ids: IdBase + virtual key
 
-    static readonly Guid IidManagerStatics = new("2050c4ee-11a0-57de-aed7-c97c70338245");
-    static readonly Guid IidAsyncInfo = new("00000036-0000-0000-c000-000000000046");
+    static readonly Dictionary<int, string> Commands = new() // by virtual key
+    {
+        [0xB3] = "toggle", // VK_MEDIA_PLAY_PAUSE
+        [0xB0] = "next", // VK_MEDIA_NEXT_TRACK
+        [0xB1] = "prev", // VK_MEDIA_PREV_TRACK
+        [0xB2] = "stop", // VK_MEDIA_STOP
+    };
 
     readonly IntPtr hwnd;
     readonly Action<string> onCommand;
     readonly Func<string, bool> isOurs;
-    readonly List<int> registered = [];
-    IntPtr managerOp; // IAsyncOperation<GlobalSystemMediaTransportControlsSessionManager>, until it completes
-    IntPtr manager;
-    bool disposed;
+    readonly Task<GlobalSystemMediaTransportControlsSessionManager> sessions = Sessions();
 
     /// <param name="onCommand">Maestro's handler: "toggle", "next", "prev" or "stop".</param>
     /// <param name="isOurs">Whether a media session (by app id, e.g. "Spotify.exe") counts as Maestro's own.</param>
     public MediaKeys(IntPtr hwnd, Action<string> onCommand, Func<string, bool> isOurs)
     {
-        this.hwnd = hwnd;
-        this.onCommand = onCommand;
-        this.isOurs = isOurs;
-        foreach (var vk in new[] { VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP })
-        {
-            // Fails if another app holds the key; Windows then routes it as before (to the current media session).
-            if (RegisterHotKey(hwnd, IdBase + vk, MOD_NOREPEAT, (uint)vk)) registered.Add(IdBase + vk);
-        }
-        try { RequestManager(); }
-        catch { managerOp = IntPtr.Zero; }
+        (this.hwnd, this.onCommand, this.isOurs) = (hwnd, onCommand, isOurs);
+        // Fails if another app holds the key; Windows then routes it as before (to the current media session).
+        foreach (var vk in Commands.Keys) RegisterHotKey(hwnd, IdBase + vk, MOD_NOREPEAT, (uint)vk);
     }
+
+    // Async, so that failing (Windows N has no media features) only means there are no other apps to send keys to.
+    static async Task<GlobalSystemMediaTransportControlsSessionManager> Sessions() => await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
 
     /// <summary>Handle a WM_HOTKEY. Returns false if it isn't one of ours.</summary>
     public bool OnHotKey(int id)
     {
-        if (disposed || !registered.Contains(id)) return false;
-        var cmd = (id - IdBase) switch
-        {
-            VK_MEDIA_PLAY_PAUSE => "toggle",
-            VK_MEDIA_NEXT_TRACK => "next",
-            VK_MEDIA_PREV_TRACK => "prev",
-            _ => "stop",
-        };
-        try
-        {
-            if (ForwardToOtherApp(cmd)) return true;
-        }
-        catch { }
-        onCommand(cmd);
+        if (!Commands.TryGetValue(id - IdBase, out var cmd)) return false;
+        if (!SendToOtherApp(cmd)) onCommand(cmd);
         return true;
     }
 
     /// <summary>Send the key to the current media session if it belongs to another app. False if it's Maestro's (or none).</summary>
-    bool ForwardToOtherApp(string cmd)
+    bool SendToOtherApp(string cmd)
     {
-        var mgr = Manager();
-        if (mgr == IntPtr.Zero) return false;
-        IntPtr session = IntPtr.Zero;
-        if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(mgr)[6])(mgr, &session) != 0 || session == IntPtr.Zero) return false; // GetCurrentSession
         try
         {
-            IntPtr hs = IntPtr.Zero;
-            if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(session)[6])(session, &hs) != 0) return false; // get_SourceAppUserModelId
-            string app;
-            try { app = HStringToString(hs); }
-            finally { FreeHString(hs); }
-            if (isOurs(app)) return false;
-
-            var slot = cmd switch
+            var session = sessions.IsCompletedSuccessfully ? sessions.Result.GetCurrentSession() : null;
+            if (session == null || isOurs(session.SourceAppUserModelId)) return false;
+            _ = cmd switch
             {
-                "toggle" => 20, // TryTogglePlayPauseAsync
-                "next" => 16,   // TrySkipNextAsync
-                "prev" => 17,   // TrySkipPreviousAsync
-                _ => 12,        // TryStopAsync
+                "toggle" => session.TryTogglePlayPauseAsync(),
+                "next" => session.TrySkipNextAsync(),
+                "prev" => session.TrySkipPreviousAsync(),
+                _ => session.TryStopAsync(),
             };
-            IntPtr op = IntPtr.Zero;
-            if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(session)[slot])(session, &op) != 0) return false;
-            Release(ref op); // runs on without us
             return true;
         }
-        finally { Release(ref session); }
-    }
-
-    void RequestManager()
-    {
-        if (GetFactory("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", IidManagerStatics, out var statics) != 0) return;
-        try
-        {
-            IntPtr op = IntPtr.Zero;
-            if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(statics)[6])(statics, &op) == 0) managerOp = op; // RequestAsync
-        }
-        finally { Release(ref statics); }
-    }
-
-    /// <summary>The session manager, once RequestAsync (started at launch) has completed.</summary>
-    IntPtr Manager()
-    {
-        if (manager != IntPtr.Zero || managerOp == IntPtr.Zero) return manager;
-        if (Marshal.QueryInterface(managerOp, in IidAsyncInfo, out var info) != 0) return IntPtr.Zero;
-        int status;
-        try
-        {
-            if (((delegate* unmanaged[Stdcall]<IntPtr, int*, int>)Vtbl(info)[7])(info, &status) != 0) return IntPtr.Zero; // get_Status
-        }
-        finally { Marshal.Release(info); }
-        if (status == 0) return IntPtr.Zero; // Started: still waiting
-        if (status == 1) // Completed
-        {
-            IntPtr m = IntPtr.Zero;
-            if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(managerOp)[8])(managerOp, &m) == 0) manager = m; // GetResults
-        }
-        Release(ref managerOp);
-        return manager;
+        catch (COMException) { return false; } // that app just closed
     }
 
     public void Dispose()
     {
-        if (disposed) return;
-        disposed = true;
-        foreach (var id in registered) UnregisterHotKey(hwnd, id);
-        registered.Clear();
-        Release(ref managerOp);
-        Release(ref manager);
+        foreach (var vk in Commands.Keys) UnregisterHotKey(hwnd, IdBase + vk);
     }
 
     [DllImport("user32.dll", SetLastError = true)]

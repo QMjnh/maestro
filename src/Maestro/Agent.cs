@@ -12,8 +12,7 @@ namespace Maestro;
 /// <summary>
 /// Lets AI agents use Maestro the way a person does. The running app listens on a named pipe that only this Windows
 /// user can open. Each request names a tool (AgentTools.cs), and agent.js runs it inside the UI, so the window shows
-/// the change. Two front ends talk to the pipe: <c>Maestro.exe mcp</c>, an MCP server on stdio for agent apps, and
-/// <c>Maestro.exe agent &lt;tool&gt; [args]</c>, which runs one tool from a shell.
+/// the change. <c>Maestro.exe mcp</c>, an MCP server on stdio for agent apps, talks to the pipe.
 /// </summary>
 static class Agent
 {
@@ -120,7 +119,7 @@ static class Agent
 
     static JsonObject Failure(string error) => new() { ["ok"] = false, ["error"] = error };
 
-    // ---- the client side, used by `mcp` and `agent` ----
+    // ---- the client side, used by `mcp` ----
 
     /// <summary>Run a tool in the running Maestro, opening Maestro first if it isn't running.</summary>
     static async Task<JsonObject> Call(string tool, JsonNode? args)
@@ -246,82 +245,5 @@ static class Agent
             default:
                 return Error(-32601, "Method not found");
         }
-    }
-
-    // ---- `Maestro.exe agent <tool> [args]`: one tool from a shell ----
-
-    const string Usage = """
-        Usage: Maestro.exe agent <tool> [key=value ...]
-               Maestro.exe agent <tool> '{"key": "value"}'
-
-        Values are read as JSON when they parse (numbers, true/false, arrays), otherwise as text:
-          Maestro.exe agent search query="daft punk" source=spotify limit=5
-          Maestro.exe agent set_player_options volume=40 shuffle=true
-          Maestro.exe agent add_to_queue urls='["https://youtu.be/dQw4w9WgXcQ"]'
-
-        Prints the result as JSON. Exit code 1 means the tool failed (the reason is on stderr).
-        For agent apps, `Maestro.exe mcp` serves the same tools over MCP.
-
-        Tools:
-        """;
-
-    public static async Task<int> RunCommand(string[] args)
-    {
-        NativeMethods.AttachToParentConsole(); // a GUI app gets no console of its own
-        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
-        var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true };
-
-        if (args.Length == 0 || args[0] is "-h" or "--help" or "help" || !AgentTools.Exists(args[0]))
-        {
-            if (args.Length > 0 && args[0] is not ("-h" or "--help" or "help")) await stderr.WriteLineAsync($"Unknown tool: {args[0]}\n");
-            await stdout.WriteLineAsync(Usage);
-            foreach (var t in AgentTools.All)
-            {
-                var props = (t.At("inputSchema.properties") as JsonObject)?.Select(kv => kv.Key) ?? [];
-                await stdout.WriteLineAsync($"  {t.Str("name")} {string.Join(" ", props.Select(k => k + "=")).TrimEnd()}");
-                await stdout.WriteLineAsync($"      {t.Str("description")}");
-            }
-            return args.Length == 0 || args[0] is "-h" or "--help" or "help" ? 0 : 2;
-        }
-
-        JsonObject toolArgs;
-        try
-        {
-            toolArgs = ParseArgs(args[1..]);
-        }
-        catch (FormatException e)
-        {
-            await stderr.WriteLineAsync(e.Message);
-            return 2;
-        }
-
-        var reply = await Call(args[0], toolArgs);
-        if (reply["ok"]?.GetValue<bool>() != true)
-        {
-            await stderr.WriteLineAsync(reply.Str("error") ?? "Failed");
-            return 1;
-        }
-        // Non-ASCII stays \u-escaped: shells decode a program's output with all sorts of code pages.
-        await stdout.WriteLineAsync(reply["result"]?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "null");
-        return 0;
-    }
-
-    static JsonObject ParseArgs(string[] args)
-    {
-        if (args is [var json] && json.TrimStart().StartsWith('{'))
-        {
-            try { return JsonNode.Parse(json) as JsonObject ?? throw new JsonException(); }
-            catch (JsonException) { throw new FormatException("The arguments aren't a valid JSON object."); }
-        }
-        var o = new JsonObject();
-        foreach (var arg in args)
-        {
-            var eq = arg.IndexOf('=');
-            if (eq <= 0) throw new FormatException($"Expected key=value, got: {arg}");
-            var value = arg[(eq + 1)..];
-            try { o[arg[..eq]] = JsonNode.Parse(value); }
-            catch (JsonException) { o[arg[..eq]] = value; }
-        }
-        return o;
     }
 }

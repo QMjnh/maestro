@@ -114,16 +114,6 @@ codex mcp add maestro -- maestro mcp
 
 If you use the portable exe instead of the installer, point `command` at wherever you saved it.
 
-### From a shell or script
-
-`maestro agent` runs the same tools and prints JSON. Run it with no arguments to list the tools and their parameters.
-
-```powershell
-maestro agent search query="daft punk" source=spotify limit=5
-maestro agent set_player_options volume=40 shuffle=true
-maestro agent add_to_queue urls='["https://youtu.be/dQw4w9WgXcQ"]' playNext=true
-```
-
 ### Tools
 
 | Area | Tools |
@@ -154,7 +144,7 @@ Programs running as you can use it, just as they could click around Maestro's wi
 src/Maestro/
   MainForm.cs           the window: WebView2 showing the UI; /api/* requests are answered in-process (no server/port)
   Api.cs                the API routes the UI calls
-  Agent.cs              AI agent access: the pipe the app listens on, `Maestro.exe mcp` (MCP server), `Maestro.exe agent`
+  Agent.cs              AI agent access: the pipe the app listens on, and `Maestro.exe mcp` (the MCP server)
   AgentChat.cs          the Agent panel's backend: installs and runs ACP agents with the chosen access level, streams replies
   AgentAccess.cs        the four access levels (minimal, recommended, full, custom) mapped to each agent's settings
   Acp.cs                a client for the Agent Client Protocol, which the panel's agents speak
@@ -172,7 +162,6 @@ src/Maestro/
   Store.cs              settings + playlists in %APPDATA%\Maestro
   MediaControls.cs      Maestro's Windows media session (the media flyout card and its buttons), for all three services
   MediaKeys.cs          hardware media keys, taken as hotkeys so the hidden Spotify never reacts to them
-  WinRt.cs              what MediaControls.cs and MediaKeys.cs share to call WinRT
   NativeMethods.cs      Win32 calls (window hiding, single instance, dark title bar)
   wwwroot/              the player UI (plain HTML/CSS/JS), embedded in the exe; agent.js runs agents' tool calls,
                         chat.js is the Agent panel

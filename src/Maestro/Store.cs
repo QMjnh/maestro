@@ -17,7 +17,6 @@ static class Store
     public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Maestro");
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     static readonly Lock Gate = new();
-    const string Mask = "••••••••";
 
     static Store() => Directory.CreateDirectory(Dir);
 
@@ -77,7 +76,6 @@ static class Store
 
     public sealed class Settings
     {
-        public string YoutubeApiKey { get; set; } = "";
         public string SpotifyExePath { get; set; } = "";
         /// <summary>Keep Spotify's own window out of sight; Maestro is the only window you use.</summary>
         public bool HideSpotify { get; set; } = true;
@@ -114,13 +112,12 @@ static class Store
         }
     }
 
-    /// <summary>Settings as shown to the UI: the API key is reduced to "is set".</summary>
+    /// <summary>The settings the UI shows.</summary>
     public static JsonObject PublicSettings()
     {
         var s = GetSettings();
         return new JsonObject
         {
-            ["youtubeApiKey"] = s.YoutubeApiKey.Length > 0 ? Mask : "",
             ["spotifyExePath"] = s.SpotifyExePath,
             ["hideSpotify"] = s.HideSpotify,
             ["closeSpotifyOnExit"] = s.CloseSpotifyOnExit,
@@ -132,7 +129,6 @@ static class Store
         lock (Gate)
         {
             var s = GetSettings();
-            if (patch.Str("youtubeApiKey") is { } key && key != Mask) s.YoutubeApiKey = key.Trim();
             if (patch.Str("spotifyExePath") is { } exe) s.SpotifyExePath = exe.Trim();
             if (patch?["hideSpotify"] is JsonValue h && h.TryGetValue<bool>(out var hide)) s.HideSpotify = hide;
             if (patch?["closeSpotifyOnExit"] is JsonValue c && c.TryGetValue<bool>(out var close)) s.CloseSpotifyOnExit = close;
