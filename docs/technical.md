@@ -172,12 +172,15 @@ src/Maestro/
   Store.cs              settings + playlists in %APPDATA%\Maestro
   MediaControls.cs      Maestro's Windows media session (the media flyout card and its buttons), for all three services
   MediaKeys.cs          hardware media keys, taken as hotkeys so the hidden Spotify never reacts to them
+  WinRt.cs              what MediaControls.cs and MediaKeys.cs share to call WinRT
   NativeMethods.cs      Win32 calls (window hiding, single instance, dark title bar)
   wwwroot/              the player UI (plain HTML/CSS/JS), embedded in the exe; agent.js runs agents' tool calls,
                         chat.js is the Agent panel
+tests/Maestro.Tests/    tests for the C# code
+tests/ui/               tests for the player UI, run in a simulated browser (jsdom)
 install.ps1             the one-line installer / updater / uninstaller
 docs/                   the website (GitHub Pages) and this guide
-.github/workflows/      release.yml: builds Maestro-win-x64.exe for each v* tag
+.github/workflows/      release.yml: builds Maestro-win-x64.exe for each v* tag; test.yml: builds and tests each PR
 tools/make-icon.ps1     regenerates maestro.ico
 ```
 
@@ -189,6 +192,13 @@ Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 dotnet run --project src\Maestro                 # run it
 dotnet publish src\Maestro -c Release -o dist    # build dist\Maestro.exe
 .\install.ps1 -ExePath dist\Maestro.exe          # install your build
+```
+
+Run the tests (the UI's need [Node.js](https://nodejs.org) 20 or newer):
+
+```powershell
+dotnet test tests\Maestro.Tests
+cd tests\ui; npm ci; npm test
 ```
 
 Building and modifying Maestro for personal use is allowed under the [license](../LICENSE).

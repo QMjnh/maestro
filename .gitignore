@@ -2,3 +2,4 @@ bin/
 obj/
 dist/
 data/
+node_modules/

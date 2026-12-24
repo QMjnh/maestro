@@ -1,0 +1,35 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build
+        run: dotnet build src/Maestro -warnaserror
+
+      - name: Test the app
+        run: dotnet test tests/Maestro.Tests
+
+      - name: Test the UI
+        working-directory: tests/ui
+        run: |
+          npm ci
+          npm test

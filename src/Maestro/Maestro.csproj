@@ -34,6 +34,10 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Maestro.Tests" />
+  </ItemGroup>
+
   <!-- The WebView2 package also references its WPF control; this is a WinForms app. -->
   <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup>
