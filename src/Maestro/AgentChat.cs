@@ -27,14 +27,23 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     }
 
     /// <summary>What the registry doesn't say about the agents shown first. Commands are how it runs when it's already on
-    /// PATH, and NativeCli is the agent's own CLI when what Maestro installs is a separate adapter for it.</summary>
-    sealed record FeaturedAgent(string Id, string Name, string SignIn, string[] Commands, string[]? LoginArgs = null, string[]? NativeCli = null);
+    /// PATH, and Cli is the agent's own CLI when what Maestro installs is a separate adapter for it.</summary>
+    sealed record FeaturedAgent(string Id, string Name, string SignIn, string[] Commands, string[]? LoginArgs = null, AgentCli? Cli = null);
+
+    /// <summary>A CLI that an adapter runs. The adapter brings its own copy (hundreds of MB) as the npm package, or runs the
+    /// one that the environment variable names.</summary>
+    sealed record AgentCli(string[] Commands, string Package, string Variable);
+
+    /// <summary>An agent on this PC. OwnCli is the user's CLI, when the adapter was installed without a copy.</summary>
+    sealed record Installed(string[] Command, string? OwnCli = null);
 
     static readonly FeaturedAgent[] Featured =
     [
-        new("claude-acp", "Claude", "Open a terminal, run claude, and sign in.", ["claude-agent-acp.cmd", "claude-agent-acp.exe"], NativeCli: ["claude.exe", "claude.cmd"]),
-        new("codex-acp", "Codex", "Open a terminal and run codex login.", ["codex-acp.cmd", "codex-acp.exe"], NativeCli: ["codex.exe", "codex.cmd"]),
-        new("cursor", "Cursor", "Sign in with Cursor Login, or open a terminal to sign in.", ["cursor-agent.cmd", "cursor-agent.exe"], ["login"], ["cursor.cmd", "cursor.exe"]),
+        new("claude-acp", "Claude", "Open a terminal, run claude, and sign in.", ["claude-agent-acp.cmd", "claude-agent-acp.exe"],
+            Cli: new(["claude.exe"], "@anthropic-ai/claude-agent-sdk", "CLAUDE_CODE_EXECUTABLE")),
+        new("codex-acp", "Codex", "Open a terminal and run codex login.", ["codex-acp.cmd", "codex-acp.exe"],
+            Cli: new(["codex.exe", "codex.cmd"], "@openai/codex", "CODEX_PATH")),
+        new("cursor", "Cursor", "Sign in with Cursor Login, or open a terminal to sign in.", ["cursor-agent.cmd", "cursor-agent.exe"], ["login"]),
         new("antigravity-acp", "Antigravity", "Sign in to Google Antigravity.", []),
         new("opencode", "OpenCode", "Open a terminal and run opencode auth login.", ["opencode.exe", "opencode.cmd"], ["auth", "login"]),
         new("gemini", "Gemini CLI", "Open a terminal and run gemini to sign in.", [], []),
@@ -271,16 +280,18 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
             }
             login = method["args"].Deserialize<string[]>() is { Length: > 0 } args ? args : agent.Args;
         }
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/k \"{CommandLine([.. installed, .. login])}\"") { UseShellExecute = true })?.Dispose();
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/k \"{CommandLine([.. installed.Command, .. login])}\"") { UseShellExecute = true })?.Dispose();
         return new JsonObject { ["terminal"] = true };
     }
 
     // ---- connection --------------------------------------------------------------------------------------------------
 
-    async Task Start(AgentInfo info, string[] installed)
+    async Task Start(AgentInfo info, Installed installed)
     {
         Directory.CreateDirectory(Workspace);
-        var start = StartInfo([.. installed, .. info.Args], Workspace);
+        // For all of Maestro, because signing in runs the adapter from a terminal window too.
+        if (installed.OwnCli != null) Environment.SetEnvironmentVariable(info.Featured!.Cli!.Variable, installed.OwnCli);
+        var start = StartInfo([.. installed.Command, .. info.Args], Workspace);
         foreach (var (k, v) in info.Env) start.Environment[k] = v;
         if (info.Id == "codex-acp") start.Environment["CODEX_CONFIG"] = AgentAccess.CodexConfig(CodexMcpServers()).ToJsonString();
 
@@ -531,16 +542,27 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
 
     /// <summary>The command that runs an agent already on this PC: one Maestro installed
     /// (%LOCALAPPDATA%\Maestro\agents\id\version), or one on PATH. Null if there is none; never downloads.</summary>
-    static string[]? FindInstalled(AgentInfo info)
+    static Installed? FindInstalled(AgentInfo info)
     {
         var dir = Path.Combine(AgentCache, SafeSegment(info.Id));
         var ours = !Directory.Exists(dir) ? null : Directory.GetDirectories(dir)
             .Where(d => File.Exists(Path.Combine(d, ".ready")))
             .OrderByDescending(Directory.GetLastWriteTimeUtc)
-            .Select(d => CommandIn(d, info))
-            .FirstOrDefault(c => c != null);
-        return ours ?? info.Featured?.Commands.Select(FindOnPath).OfType<string>().Select(c => new[] { c }).FirstOrDefault();
+            .Select(Read)
+            .FirstOrDefault(i => i != null);
+        return ours ?? info.Featured?.Commands.Select(FindOnPath).OfType<string>().Select(c => new Installed([c])).FirstOrDefault();
+
+        Installed? Read(string dir)
+        {
+            if (CommandIn(dir, info) is not { } command) return null;
+            if (File.ReadAllText(Path.Combine(dir, ".ready")) != UsesOwnCli) return new(command);
+            return OwnCli(info) is { } cli ? new(command, cli) : null; // the CLI is gone: install again
+        }
     }
+
+    const string UsesOwnCli = "uses the CLI on PATH"; // in .ready
+
+    static string? OwnCli(AgentInfo info) => info.Featured?.Cli?.Commands.Select(FindOnPath).FirstOrDefault(c => c != null);
 
     /// <summary>The command for an agent installed in a folder. An npm package runs with Node directly, because npx could download.</summary>
     static string[]? CommandIn(string dir, AgentInfo info)
@@ -572,11 +594,12 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         Directory.CreateDirectory(tmp);
         try
         {
+            var ownCli = false;
             if (info.Cmd != null) await Download(info, tmp);
-            else await NpmInstall(info, tmp);
+            else ownCli = await NpmInstall(info, tmp);
             if (CommandIn(tmp, info) == null) throw new InvalidOperationException($"Installed {info.Name}, but couldn't find its executable.");
 
-            File.WriteAllText(Path.Combine(tmp, ".ready"), info.Version);
+            File.WriteAllText(Path.Combine(tmp, ".ready"), ownCli ? UsesOwnCli : info.Version);
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
             Directory.Move(tmp, dir);
         }
@@ -615,24 +638,58 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         File.Delete(archive);
     }
 
-    static async Task NpmInstall(AgentInfo info, string dir)
+    /// <summary>Returns whether the adapter will run the user's own CLI, because one that fits it was found.</summary>
+    static async Task<bool> NpmInstall(AgentInfo info, string dir)
     {
         var npm = FindOnPath("npm.cmd") ?? throw new InvalidOperationException($"{info.Name} needs Node.js. Install it from nodejs.org, then try again.");
-        var start = StartInfo([npm, "install", "--prefix", ".", "--no-audit", "--no-fund", "--loglevel=error", info.Source], dir);
+        var fitting = await FittingAdapter(info, dir);
+        string[] what = fitting != null ? ["--omit=optional", fitting] : [info.Source]; // the adapter's copy of the CLI is an optional dependency
+        var (code, _, errors) = await Run([npm, "install", "--prefix", ".", "--no-audit", "--no-fund", "--loglevel=error", .. what], dir, TimeSpan.FromMinutes(4));
+        if (code != 0)
+            throw new InvalidOperationException($"Couldn't install {info.Name}: {(NpmError().Match(errors) is { Success: true } m ? m.Groups[1].Value : $"npm stopped with code {code}")}");
+        return fitting != null;
+    }
+
+    /// <summary>The newest adapter that was built for the CLI on this PC or an older one, or null if there's no such CLI.
+    /// npm lists the CLI each adapter version was built with; Claude's comes in an SDK that says which Claude Code it has.</summary>
+    static async Task<string?> FittingAdapter(AgentInfo info, string dir)
+    {
+        if (OwnCli(info) is not { } cli || CliVersion().Match((await Run([cli, "--version"], dir, TimeSpan.FromSeconds(30))).Output) is not { Success: true } own) return null;
+        var package = info.Featured!.Cli!.Package;
+        var name = info.Source[..info.Source.LastIndexOf('@')];
+        var adapters = (await Net.GetJson("https://registry.npmjs.org/" + name))["versions"] as JsonObject ?? [];
+        var clis = (await Net.GetJson("https://registry.npmjs.org/" + package))["versions"];
+        var newest = adapters
+            .Where(a => Version.TryParse(a.Key, out _) && BuiltFor(a.Value) is { } cliVersion && cliVersion <= Version.Parse(own.Value)) // previews don't parse
+            .MaxBy(a => Version.Parse(a.Key)).Key;
+        return newest == null ? null : $"{name}@{newest}";
+
+        Version? BuiltFor(JsonNode? adapter)
+        {
+            var version = CliVersion().Match(adapter.Str("dependencies." + package) ?? "").Value;
+            return Version.TryParse(clis?[version].Str("claudeCodeVersion") ?? version, out var v) ? v : null;
+        }
+    }
+
+    [GeneratedRegex(@"\d+\.\d+\.\d+")]
+    private static partial Regex CliVersion();
+
+    static async Task<(int Code, string Output, string Errors)> Run(string[] command, string directory, TimeSpan timeout)
+    {
+        var start = StartInfo(command, directory);
         start.RedirectStandardOutput = start.RedirectStandardError = true;
         start.CreateNoWindow = true;
         using var proc = Process.Start(start)!;
+        var output = proc.StandardOutput.ReadToEndAsync();
         var errors = proc.StandardError.ReadToEndAsync();
-        _ = proc.StandardOutput.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-        try { await proc.WaitForExitAsync(timeout.Token); }
+        using var cancel = new CancellationTokenSource(timeout);
+        try { await proc.WaitForExitAsync(cancel.Token); }
         catch (OperationCanceledException)
         {
             proc.Kill(entireProcessTree: true);
-            throw new InvalidOperationException($"Timed out installing {info.Name}.");
+            throw new InvalidOperationException($"{Path.GetFileName(command[0])} took too long.");
         }
-        if (proc.ExitCode != 0)
-            throw new InvalidOperationException($"Couldn't install {info.Name}: {(NpmError().Match(await errors) is { Success: true } m ? m.Groups[1].Value : $"npm stopped with code {proc.ExitCode}")}");
+        return (proc.ExitCode, await output, await errors);
     }
 
     // npm's first line that says what went wrong, after its error codes and paths.
@@ -739,14 +796,14 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     static JsonObject InstallNeeded(AgentInfo info)
     {
         var needsNode = info.Cmd == null && !HasNode();
-        var adapter = info.Featured?.NativeCli?.Any(c => FindOnPath(c) != null) == true;
+        var adapter = OwnCli(info) != null;
         return new JsonObject
         {
             ["needsInstall"] = new JsonObject
             {
                 ["message"] = adapter ? $"{info.Name}'s ACP adapter isn't installed yet." : $"{info.Name} isn't installed yet.",
                 ["detail"] = needsNode ? $"{info.Name} needs Node.js to install. Install Node.js first, then try again."
-                    : adapter ? $"{info.Name} is installed on this PC. Install its ACP adapter into Maestro's local folder so Maestro can connect to it."
+                    : adapter ? $"{info.Name} is installed on this PC. Maestro only needs a small adapter to connect to it."
                     : $"Installs {info.Name} {info.Version} into Maestro's local folder.",
                 ["buttonLabel"] = adapter ? "Install adapter" : $"Install {info.Name}",
                 ["needsNode"] = needsNode,

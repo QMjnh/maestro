@@ -76,6 +76,8 @@ in the chat (*Searching "daft punk"*, *Adding 5 songs to the queue*), and the pl
   panel shows how.
 - **Installing.** Agents aren't downloaded until you click **Install**. Some ship as a binary; others are npm packages
   and need [Node.js](https://nodejs.org). Installed adapters are cached locally, so later starts take a few seconds.
+  If Claude Code or Codex is already on your PC, Maestro installs only the newest adapter that fits its version and
+  uses your copy. Otherwise the adapter brings its own, which takes a few hundred MB.
 - **Switching agents** mid-conversation keeps the conversation's context.
 - **Model and effort pickers** sit under the message box. The lists come from the agent itself, so new models show up
   without a Maestro update. Maestro remembers your picks for each agent.
