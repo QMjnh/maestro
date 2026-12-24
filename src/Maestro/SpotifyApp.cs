@@ -396,7 +396,8 @@ sealed class SpotifyApp : IDisposable
     void WatchWindowCore()
     {
         var roots = NativeMethods.RootProcesses("Spotify.exe");
-        var launched = knownRoots != null && roots.Except(knownRoots).Any();        knownRoots = roots;
+        var launched = knownRoots != null && roots.Except(knownRoots).Any();
+        knownRoots = roots;
         if (DateTime.UtcNow <= hideUntil)
         {
             HideWindowIfWanted(); // our own launch

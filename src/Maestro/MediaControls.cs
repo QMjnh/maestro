@@ -1,13 +1,14 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using static Maestro.WinRt;
 
 namespace Maestro;
 
 /// <summary>
 /// Maestro's own Windows System Media Transport Controls (SMTC) session: one media card and one set of hardware
 /// media-key handlers (Play/Pause, Next, Previous, Stop) across Spotify, YouTube, and SoundCloud.
-/// Talks directly to the WinRT COM interfaces in combase.dll so the app needs no WinRT SDK packages.
+/// Talks directly to the WinRT COM interfaces (WinRt.cs) so the app needs no WinRT SDK packages.
 /// </summary>
 sealed unsafe class MediaControls : IDisposable
 {
@@ -222,42 +223,6 @@ sealed unsafe class MediaControls : IDisposable
         Release(ref streamRefStatics);
         Release(ref uriFactory);
     }
-
-    // ---- WinRT / COM helpers --------------------------------------------------------------
-
-    static IntPtr* Vtbl(IntPtr obj) => *(IntPtr**)obj;
-
-    static void Release(ref IntPtr obj)
-    {
-        if (obj == IntPtr.Zero) return;
-        Marshal.Release(obj);
-        obj = IntPtr.Zero;
-    }
-
-    static int GetFactory(string className, Guid iid, out IntPtr factory)
-    {
-        factory = IntPtr.Zero;
-        var hs = MakeHString(className);
-        try { return RoGetActivationFactory(hs, ref iid, out factory); }
-        finally { FreeHString(hs); }
-    }
-
-    static IntPtr MakeHString(string s) =>
-        s.Length == 0 ? IntPtr.Zero : WindowsCreateString(s, s.Length, out var hs) == 0 ? hs : IntPtr.Zero;
-
-    static void FreeHString(IntPtr hs)
-    {
-        if (hs != IntPtr.Zero) WindowsDeleteString(hs);
-    }
-
-    [DllImport("combase.dll")]
-    static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
-
-    [DllImport("combase.dll", CharSet = CharSet.Unicode)]
-    static extern int WindowsCreateString(string sourceString, int length, out IntPtr hstring);
-
-    [DllImport("combase.dll")]
-    static extern int WindowsDeleteString(IntPtr hstring);
 
     // ---- Unmanaged COM callback for TypedEventHandler<SMTC, ButtonPressedEventArgs> -------
 

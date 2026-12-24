@@ -107,7 +107,6 @@ const ICONS = {
   youtube:
     '<path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8zM10 15V9l5.2 3z"/>',
   soundcloud: '<path d="M6 17h12.5a3.5 3.5 0 0 0 .4-7 6 6 0 0 0-11.5-1.6A4.5 4.5 0 0 0 6 17z"/>',
-  trash: '<path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z"/>',
   info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z"/>',
   sparkle: '<path d="M11 2.5c.6 4.6 2.9 6.9 7.5 7.5-4.6.6-6.9 2.9-7.5 7.5-.6-4.6-2.9-6.9-7.5-7.5 4.6-.6 6.9-2.9 7.5-7.5zM18.5 14c.3 2.2 1.3 3.2 3.5 3.5-2.2.3-3.2 1.3-3.5 3.5-.3-2.2-1.3-3.2-3.5-3.5 2.2-.3 3.2-1.3 3.5-3.5z"/>',
   send: '<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>',
@@ -328,15 +327,6 @@ function onYouTubeState(e) {
   renderPlayer();
 }
 
-function skipYouTube(item, why) {
-  toast(`Can't play “${item?.title || 'video'}” on YouTube (${why}) — skipping.`, { error: true, ms: 5000 });
-  P.loading = false;
-  P.playing = false;
-  renderPlayer();
-  const token = P.token;
-  setTimeout(() => token === P.token && next({ auto: true }), 600);
-}
-
 // When a video won't play in the embedded player: another upload of the same recording that will, then (if the owner
 // only blocks embedding) the video itself on youtube.com, then skip. What worked is remembered for the session.
 const EMBED_BLOCKED = [101, 150, 153];
@@ -361,7 +351,7 @@ async function recoverYouTube(item, code, token) {
   if (ytRecovery?.token !== token) ytRecovery = { token, code, copies: null };
   const rec = ytRecovery;
   const why = { 2: 'invalid video', 5: 'player error', 100: 'video not found', 101: 'embedding disabled', 150: 'embedding disabled', 153: 'embedding disabled' }[rec.code] || 'error ' + rec.code;
-  if (rec.code === 5) return skipYouTube(item, why);
+  if (rec.code === 5) return skipTrack(item, why);
   const autoplay = P.loaded;
   P.loading = autoplay;
   renderPlayer();
@@ -387,7 +377,7 @@ async function recoverYouTube(item, code, token) {
     else P.loading = false;
     return renderPlayer();
   }
-  skipYouTube(item, why);
+  skipTrack(item, why);
 }
 
 // ===========================================================================
@@ -419,7 +409,7 @@ const ytPage = {
     this.send({ cmd: 'load', id: item.id });
     renderPlayer();
     setTimeout(() => {
-      if (token === P.token && this.active && !this.started) skipYouTube(item, 'youtube.com did not start it');
+      if (token === P.token && this.active && !this.started) skipTrack(item, 'youtube.com did not start it');
     }, 20000);
   },
   stop() {
@@ -455,7 +445,7 @@ window.chrome?.webview?.addEventListener('message', (e) => {
   if (m.error) {
     ytPage.started = true; // no timeout toast as well
     ytPage.stop();
-    return skipYouTube(item, m.error);
+    return skipTrack(item, m.error);
   }
   ytPage.time = m.time || 0;
   if (m.duration) ytPage.duration = m.duration;
@@ -511,21 +501,10 @@ async function spotifyControl(action, extra = {}) {
   } catch (err) {
     // Resume and seek load the track again if Spotify dropped it, and find out then that it won't play.
     if (err.code === 'UNPLAYABLE') {
-      if (token === P.token) skipSpotify(current(), err.message);
+      if (token === P.token) skipTrack(current(), err.message);
     } else toast(err.message, { error: true });
     return null;
   }
-}
-
-function skipSpotify(item, why) {
-  spotifyStop();
-  toast(`Can't play “${item?.title || 'track'}” on Spotify (${why}) — skipping.`, { error: true, ms: 5000 });
-  P.loading = false;
-  P.playing = false;
-  setNote('');
-  renderPlayer();
-  const token = P.token;
-  setTimeout(() => token === P.token && next({ auto: true }), 600);
 }
 
 // Spotify's volume is steep (measured: 0.75 is -12.5 dB, about v^5), while YouTube's and SoundCloud's are linear.
@@ -546,7 +525,7 @@ async function spotifyStart(item, token) {
     } catch (err) {
       if (token !== P.token) return;
       if (err.code === 'NEEDS_RESTART' && attempt === 0 && (await restartSpotify())) continue;
-      if (err.code === 'UNPLAYABLE') return skipSpotify(item, err.message);
+      if (err.code === 'UNPLAYABLE') return skipTrack(item, err.message);
       P.loading = false;
       setNote(err.message);
       toast(err.message, { error: true, ms: 6000 });
@@ -698,14 +677,7 @@ function bindSoundCloudEvents() {
   });
   if (SC.Widget.Events.ERROR) {
     sc.bind(SC.Widget.Events.ERROR, () => {
-      if (P.engine !== 'soundcloud') return;
-      const item = current();
-      const token = P.token;
-      toast(`Can't play “${item?.title || 'track'}” on SoundCloud — skipping.`, { error: true, ms: 5000 });
-      P.loading = false;
-      P.playing = false;
-      renderPlayer();
-      setTimeout(() => token === P.token && next({ auto: true }), 600);
+      if (P.engine === 'soundcloud') skipTrack(current());
     });
   }
 }
@@ -754,11 +726,7 @@ async function soundCloudStart(item, token, autoplay) {
   }
   if (autoplay) {
     setTimeout(() => {
-      if (token !== P.token || P.engine !== 'soundcloud' || !P.loading) return;
-      const cur = current();
-      toast(`Can't play “${cur?.title || 'track'}” on SoundCloud — skipping.`, { error: true, ms: 5000 });
-      P.loading = false;
-      next({ auto: true });
+      if (token === P.token && P.engine === 'soundcloud' && P.loading) skipTrack(item);
     }, 12000);
   }
 }
@@ -837,6 +805,18 @@ async function playIndex(i, { autoplay = true } = {}) {
     await spotifyStart(item, token);
   }
   topUpAutoplay();
+}
+
+/** Says a song won't play, then moves on to the next one. */
+function skipTrack(item, why = '') {
+  spotifyStop();
+  toast(`Can't play “${item.title || 'this track'}” on ${sourceLabel(item.source)}${why ? ` (${why})` : ''} — skipping.`, { error: true, ms: 5000 });
+  P.loading = false;
+  P.playing = false;
+  setNote('');
+  renderPlayer();
+  const token = P.token;
+  setTimeout(() => token === P.token && next({ auto: true }), 600);
 }
 
 function onTrackEnded() {

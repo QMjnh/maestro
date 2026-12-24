@@ -967,7 +967,6 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs"));
         string? nodeExe = null;
-        string? npmCli = null;
         string? npmCmd = null;
         foreach (var dir in dirs)
         {
@@ -977,7 +976,7 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
             if (nodeExe == null && File.Exists(n)) nodeExe = n;
             if (npmCmd == null && File.Exists(Path.Combine(dir, "npm.cmd"))) npmCmd = Path.Combine(dir, "npm.cmd");
         }
-        return nodeExe != null ? new NodeInstall(nodeExe, npmCli, npmCmd) : null;
+        return nodeExe != null ? new NodeInstall(nodeExe, null, npmCmd) : null;
     }
 
     List<AgentInfo> Catalog() => catalog ?? [.. BuiltIn];
