@@ -336,7 +336,7 @@
         <p><strong>Spotify</strong> plays in the Spotify desktop app you already have. That app is a Chromium page signed in to your account. Maestro starts it with a local debugging port and drives it through the Chrome DevTools Protocol, using the same player and search Spotify's own interface uses. That is why no developer API keys or Premium subscription are involved. Spotify stays hidden unless you open it yourself.</p>
         <p><strong>YouTube and SoundCloud</strong> play in their own embedded players inside Maestro's window. Search uses their public web clients, so there are no API keys here either.</p>
         <p><strong>Handoffs.</strong> When a song ends, Maestro starts the next one on whichever service it comes from. Spotify songs hand off about 0.3 seconds early, so Spotify's own autoplay never interrupts your queue. If you skip inside Spotify or with media keys, Maestro follows along.</p>
-        <p><strong>Security.</strong> While Spotify runs with the debugging port, other programs on <em>this computer</em> can control the Spotify app through it. The port accepts only local connections, and restarting Spotify normally removes it. More details are in the <a href="https://github.com/QMjnh/maestro#how-the-spotify-side-works">README</a>.</p>
+        <p><strong>Security.</strong> While Spotify runs with the debugging port, other programs on <em>this computer</em> can control the Spotify app through it. The port accepts only local connections, and restarting Spotify normally removes it. More details are in the <a href="https://github.com/QMjnh/maestro/blob/main/docs/technical.md#how-it-works">technical guide</a>.</p>
       </div>
     </section>
 

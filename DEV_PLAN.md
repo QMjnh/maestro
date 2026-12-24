@@ -45,5 +45,5 @@ out of recommendations? The prototype keeps them separate, and treats slowed, ni
 taken from real recommendations. Keep the pairs as an acceptance test for the replacement. The script itself calls the
 prototype's functions and will need adapting.
 
-**Current behavior until this is done.** `home-page` has only the old key-based check, which misreads titles like
+**Current behavior until this is done.** `main` has only the old key-based check, which misreads titles like
 `Title | Artist`, so duplicates like the example above still appear.

@@ -133,11 +133,9 @@ if (!window.__maestro || window.__maestro.v !== 6) {
       return {
         uri: it ? it.uri : null,
         title: it ? it.name : '',
-        artist: it ? (it.artists || []).map((a) => a.name).join(', ') : '',
         duration: s.duration || 0,
         position: Math.max(0, Math.round(pos)),
         playing: !!it && !s.isPaused,
-        buffering: !!s.isBuffering,
       };
     },
     async play(uri) {
@@ -172,7 +170,6 @@ if (!window.__maestro || window.__maestro.v !== 6) {
       return true;
     },
     setVolume: (v) => Promise.resolve(playback.setVolume(v)).then(() => true),
-    getVolume: () => playback.getVolume(),
     async search(q, limit) {
       const hash = await findHash('searchTracks');
       const res = await P.getGraphQLLoader()(

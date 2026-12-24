@@ -41,12 +41,7 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
         switch (method, path)
         {
             case ("GET", "/api/status"):
-                return new JsonObject
-                {
-                    ["platform"] = "win32",
-                    ["spotify"] = await spotify.Status(settings.SpotifyExePath),
-                    ["youtubeApi"] = settings.YoutubeApiKey.Length > 0,
-                };
+                return new { spotify = await spotify.Status(settings.SpotifyExePath) };
 
             case ("GET", "/api/search"):
             {

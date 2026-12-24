@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static Maestro.WinRt;
 
 namespace Maestro;
 
@@ -12,7 +13,7 @@ namespace Maestro;
 ///
 /// Each key goes where Windows would have sent it: the current media session. That's Maestro (or the Spotify it drives)
 /// most of the time; when another app is current (a video in a browser), the key is passed on to that app's session.
-/// Talks directly to the WinRT COM interfaces in combase.dll, like MediaControls.
+/// Talks directly to the WinRT COM interfaces (WinRt.cs), like MediaControls.
 /// </summary>
 sealed unsafe class MediaKeys : IDisposable
 {
@@ -81,7 +82,7 @@ sealed unsafe class MediaKeys : IDisposable
             if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(session)[6])(session, &hs) != 0) return false; // get_SourceAppUserModelId
             string app;
             try { app = HStringToString(hs); }
-            finally { if (hs != IntPtr.Zero) WindowsDeleteString(hs); }
+            finally { FreeHString(hs); }
             if (isOurs(app)) return false;
 
             var slot = cmd switch
@@ -101,28 +102,20 @@ sealed unsafe class MediaKeys : IDisposable
 
     void RequestManager()
     {
-        var hs = MakeHString("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager");
-        IntPtr statics = IntPtr.Zero;
+        if (GetFactory("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager", IidManagerStatics, out var statics) != 0) return;
         try
         {
-            var iid = IidManagerStatics;
-            if (RoGetActivationFactory(hs, ref iid, out statics) != 0 || statics == IntPtr.Zero) return;
             IntPtr op = IntPtr.Zero;
             if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Vtbl(statics)[6])(statics, &op) == 0) managerOp = op; // RequestAsync
         }
-        finally
-        {
-            Release(ref statics);
-            if (hs != IntPtr.Zero) WindowsDeleteString(hs);
-        }
+        finally { Release(ref statics); }
     }
 
     /// <summary>The session manager, once RequestAsync (started at launch) has completed.</summary>
     IntPtr Manager()
     {
         if (manager != IntPtr.Zero || managerOp == IntPtr.Zero) return manager;
-        var iid = IidAsyncInfo;
-        if (Marshal.QueryInterface(managerOp, ref iid, out var info) != 0) return IntPtr.Zero;
+        if (Marshal.QueryInterface(managerOp, in IidAsyncInfo, out var info) != 0) return IntPtr.Zero;
         int status;
         try
         {
@@ -149,41 +142,9 @@ sealed unsafe class MediaKeys : IDisposable
         Release(ref manager);
     }
 
-    // ---- WinRT / COM helpers --------------------------------------------------------------
-
-    static IntPtr* Vtbl(IntPtr obj) => *(IntPtr**)obj;
-
-    static void Release(ref IntPtr obj)
-    {
-        if (obj == IntPtr.Zero) return;
-        Marshal.Release(obj);
-        obj = IntPtr.Zero;
-    }
-
-    static IntPtr MakeHString(string s) => WindowsCreateString(s, s.Length, out var hs) == 0 ? hs : IntPtr.Zero;
-
-    static string HStringToString(IntPtr hs)
-    {
-        if (hs == IntPtr.Zero) return "";
-        var p = WindowsGetStringRawBuffer(hs, out var len);
-        return p == IntPtr.Zero ? "" : new string((char*)p, 0, (int)len);
-    }
-
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
     [DllImport("user32.dll")]
     static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-    [DllImport("combase.dll")]
-    static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
-
-    [DllImport("combase.dll", CharSet = CharSet.Unicode)]
-    static extern int WindowsCreateString(string sourceString, int length, out IntPtr hstring);
-
-    [DllImport("combase.dll")]
-    static extern int WindowsDeleteString(IntPtr hstring);
-
-    [DllImport("combase.dll")]
-    static extern IntPtr WindowsGetStringRawBuffer(IntPtr hstring, out uint length);
 }

@@ -172,6 +172,7 @@ src/Maestro/
   Store.cs              settings + playlists in %APPDATA%\Maestro
   MediaControls.cs      Maestro's Windows media session (the media flyout card and its buttons), for all three services
   MediaKeys.cs          hardware media keys, taken as hotkeys so the hidden Spotify never reacts to them
+  WinRt.cs              what MediaControls.cs and MediaKeys.cs share to call WinRT
   NativeMethods.cs      Win32 calls (window hiding, single instance, dark title bar)
   wwwroot/              the player UI (plain HTML/CSS/JS), embedded in the exe; agent.js runs agents' tool calls,
                         chat.js is the Agent panel

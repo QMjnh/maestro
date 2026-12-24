@@ -253,7 +253,6 @@ function chatConnect({ fresh = false } = {}) {
   chat.message = `Starting ${agentName()}…`;
   chat.signIn = null;
   chat.needsInstall = null;
-  chat.needsNode = false;
   renderChat();
   const target = chat.agent;
   const attempt = (async () => {
@@ -285,7 +284,6 @@ function chatConnect({ fresh = false } = {}) {
       if (chat.agent !== target) return false;
       chat.status = 'error';
       chat.message = err.message;
-      chat.needsNode = !!err.node;
       return false;
     }
   })();
@@ -670,7 +668,6 @@ function renderChatLog() {
     html += `<div class="msg note busy"><span class="spin"></span>${esc(chat.message)}</div>`;
   } else if (chat.status === 'error') {
     html += `<div class="agent-card error"><div>${esc(chat.message)}</div><div class="agent-card-actions">
-      ${chat.needsNode ? '<button class="btn ghost" data-open-node>Get Node.js</button>' : ''}
       <button class="btn ghost" data-chat-retry>Try again</button></div></div>`;
   }
   const last = chat.log.at(-1);
@@ -799,7 +796,7 @@ async function openMoreAgentsDialog() {
   search.oninput = paint;
   list.onclick = (e) => {
     const b = e.target.closest('button[data-agent-id]');
-    if (!b || b.disabled) return;
+    if (!b) return;
     dlg.close();
     chatSwitchAgent(b.dataset.agentId);
   };
