@@ -213,10 +213,10 @@ static class Store
 
     // ---- player state and listening history ----------------------------------------------
 
-    // Saved by the UI as it is (app.js): "player" is the queue and player options, "listens" the listening history.
+    // Saved by the UI as it is: "player" is the queue and player options (state.js), "listens" the listening history (home.js).
     static readonly string[] PageData = ["player", "listens"];
 
-    /// <summary>The UI's saved data, as a script that sets window.maestroSaved before app.js runs.</summary>
+    /// <summary>The UI's saved data, as a script that sets window.maestroSaved before the UI's own run.</summary>
     public static string PageDataScript()
     {
         var saved = new JsonObject();

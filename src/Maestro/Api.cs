@@ -284,7 +284,7 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
                 Store.DeletePlaylist(path["/api/playlists/".Length..]);
                 return new { ok = true };
 
-            // The queue and listening history (app.js). They load through saved.js (MainForm).
+            // The queue and listening history (state.js, home.js). They load through saved.js (MainForm).
             case ("PUT", _) when path.StartsWith("/api/saved/"):
                 Store.SavePageData(path["/api/saved/".Length..], Body());
                 return new { ok = true };
