@@ -13,7 +13,7 @@ const chat = {
   prefs: chatSaved.prefs || {}, // agent id -> { config option id: value } picked by the user
   optionsCache: chatSaved.optionsCache || {}, // agent id -> its last configOptions, so the pickers work before it starts
   agents: [],
-  access: null, // { level, custom, recommended, capabilities } from AgentAccess.cs
+  access: null, // { level, custom, capabilities } from AgentAccess.cs
   status: 'idle', // idle | connecting | ready | install | installing | signin | error
   message: '', // what the status means right now
   signIn: null,
@@ -104,11 +104,12 @@ async function applyChatPrefs() {
 const ACCESS_LEVELS = [
   { id: 'minimal', name: 'Minimal', desc: 'Maestro tools only' },
   { id: 'recommended', name: 'Recommended', desc: 'Adds web search, sub-agents, and images' },
-  { id: 'full', name: 'Full access', desc: 'All agent tools, without prompts' },
-  { id: 'custom', name: 'Custom', desc: 'Choose specific capabilities' },
+  { id: 'full', name: 'Full access', desc: 'All agent tools, including files and commands, without prompts' },
+  { id: 'custom', name: 'Custom…', desc: 'Choose specific capabilities' },
 ];
 
-const accessMeta = (level) => ACCESS_LEVELS.find((l) => l.id === level) || ACCESS_LEVELS[1];
+const accessLevel = () => ACCESS_LEVELS.find((l) => l.id === chat.access?.level) || ACCESS_LEVELS[1];
+const customCaps = () => (chat.access?.capabilities || []).filter((c) => chat.access.custom.includes(c.id));
 const sameSet = (a = [], b = []) => a.length === b.length && a.every((x) => b.includes(x));
 
 async function loadChatMeta() {
@@ -118,19 +119,9 @@ async function loadChatMeta() {
   if (r.access) chat.access = r.access;
 }
 
-function accessIsRisky(level = chat.access?.level, custom = chat.access?.custom) {
-  if (level === 'full') return true;
-  if (level !== 'custom' || !chat.access) return false;
-  return (custom || []).some((id) => chat.access.capabilities.find((c) => c.id === id)?.risky);
-}
-
-function accessSummary(level, custom = []) {
-  if (level === 'minimal') return "Maestro's music tools only. No web search, files, commands, or other MCP servers.";
-  if (level === 'recommended') return "Maestro's tools plus web search, sub-agents, and image generation. No files, commands, or desktop control.";
-  if (level === 'full') return "The agent's full tool set (including files, commands, and your own setup), with no permission prompts.";
-  const names = (chat.access?.capabilities || []).filter((c) => custom.includes(c.id)).map((c) => c.name.toLowerCase());
-  return names.length ? `Maestro's tools plus: ${names.join(', ')}.` : "Maestro's music tools only (no extra capabilities selected).";
-}
+const accessIsRisky = () => accessLevel().id === 'full' || (accessLevel().id === 'custom' && customCaps().some((c) => c.risky));
+/** The current level in a few words; for Custom, what's on. */
+const accessSummary = () => (accessLevel().id === 'custom' ? customCaps().map((c) => c.name).join(', ') || 'Maestro tools only' : accessLevel().desc);
 
 function renderAccessCaps(el, selected) {
   const caps = chat.access?.capabilities || [];
@@ -142,8 +133,6 @@ function renderAccessCaps(el, selected) {
   const risky = caps.filter((c) => c.risky);
   el.innerHTML = safe.map(row).join('') + (risky.length ? '<div class="access-group-label">PC &amp; account access</div>' + risky.map(row).join('') : '');
 }
-
-const readAccessCaps = (el) => $$('input[type=checkbox]:checked', el).map((i) => i.value);
 
 async function setChatAccess(level, custom) {
   const prev = chat.access;
@@ -170,79 +159,29 @@ async function openAccessMenu() {
   } catch (err) {
     return toast(err.message, { error: true });
   }
-  const cur = chat.access?.level || 'recommended';
-  const customCount = chat.access?.custom?.length || 0;
+  const cur = accessLevel().id;
   const entries = [
     { label: 'Agent access' },
-    ...ACCESS_LEVELS.filter((l) => l.id !== 'custom').map((l) => ({
+    ...ACCESS_LEVELS.map((l) => ({
       checked: cur === l.id,
       text: l.name,
-      desc: l.desc,
-      run: () => setChatAccess(l.id),
+      desc: cur === l.id ? accessSummary() : l.desc,
+      run: () => (l.id === 'custom' ? openCustomAccessDialog() : setChatAccess(l.id)),
     })),
-    '-',
-    {
-      checked: cur === 'custom',
-      text: 'Custom…',
-      desc: cur === 'custom' ? `${customCount} ${customCount === 1 ? 'capability' : 'capabilities'} on` : 'Choose specific capabilities',
-      run: openCustomAccessDialog,
-    },
   ];
   openMenu($('#agentAccess').getBoundingClientRect(), entries);
 }
 
-async function openCustomAccessDialog() {
-  try {
-    await loadChatMeta();
-  } catch (err) {
-    return toast(err.message, { error: true });
-  }
+function openCustomAccessDialog() {
   const caps = $('#agentAccessCaps');
-  renderAccessCaps(caps, chat.access?.custom || chat.access?.recommended || []);
+  renderAccessCaps(caps, chat.access.custom);
   const dlg = $('#agentAccessDialog');
   dlg.returnValue = '';
   dlg.showModal();
   dlg.onclose = () => {
-    if (dlg.returnValue === 'save') setChatAccess('custom', readAccessCaps(caps)).catch((err) => toast(err.message, { error: true }));
+    if (dlg.returnValue !== 'save') return;
+    setChatAccess('custom', $$('input:checked', caps).map((i) => i.value)).catch((err) => toast(err.message, { error: true }));
   };
-}
-
-/** Wires the Agent access section inside the main Settings modal; returns a callback to save changes. */
-async function setupSettingsAccess() {
-  try {
-    await loadChatMeta();
-  } catch {
-    return null;
-  }
-  const seg = $('#settingsAccessSeg');
-  const summary = $('#settingsAccessSummary');
-  const capsEl = $('#settingsAccessCaps');
-  if (!seg || !chat.access) return null;
-  let draftLevel = chat.access.level;
-  let draftCustom = [...(chat.access.custom || [])];
-  renderAccessCaps(capsEl, draftCustom);
-  const paint = () => {
-    for (const b of $$('button[data-level]', seg)) {
-      const on = b.dataset.level === draftLevel;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-checked', String(on));
-    }
-    summary.textContent = accessSummary(draftLevel, draftCustom);
-    summary.classList.toggle('warn', accessIsRisky(draftLevel, draftCustom));
-    capsEl.hidden = draftLevel !== 'custom';
-  };
-  seg.onclick = (e) => {
-    const b = e.target.closest('button[data-level]');
-    if (!b) return;
-    draftLevel = b.dataset.level;
-    paint();
-  };
-  capsEl.onchange = () => {
-    draftCustom = readAccessCaps(capsEl);
-    paint();
-  };
-  paint();
-  return () => setChatAccess(draftLevel, draftLevel === 'custom' ? draftCustom : undefined);
 }
 
 // ---- talking to AgentChat.cs ---------------------------------------------------------------------------------------
@@ -704,11 +643,9 @@ function renderChatBar() {
   if (effort) eff.innerHTML = `<span class="agent-pick-name">${effort.currentValue === 'default' ? 'Default' : esc(optionName(effort))}</span>${icon('chevronDown', 14)}`;
   eff.title = effort ? `${effort.name}: ${optionName(effort)}` : '';
   const acc = $('#agentAccess');
-  const level = chat.access?.level || 'recommended';
-  const meta = accessMeta(level);
   acc.innerHTML = icon('shield', 15);
-  acc.classList.toggle('warn', accessIsRisky(level, chat.access?.custom));
-  acc.title = `Access: ${meta.name} — ${accessSummary(level, chat.access?.custom || [])}`;
+  acc.classList.toggle('warn', accessIsRisky());
+  acc.title = `Access: ${accessLevel().name.replace('…', '')} — ${accessSummary()}`;
   const send = $('#agentSend');
   send.innerHTML = icon(chat.busy ? 'stop' : 'send', 16);
   send.title = chat.busy ? 'Stop' : 'Send (Enter)';
