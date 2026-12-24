@@ -6,10 +6,9 @@ using System.Text.Json.Nodes;
 namespace Maestro;
 
 /// <summary>An error an ACP agent answered a request with.</summary>
-sealed class AcpException(int code, string message, JsonNode? data = null) : Exception(message)
+sealed class AcpException(int code, string message) : Exception(message)
 {
     public int Code { get; } = code;
-    public JsonNode? ErrorData { get; } = data;
 }
 
 /// <summary>
@@ -121,7 +120,7 @@ sealed class AcpConnection : IDisposable
                     if (id is JsonValue v && v.TryGetValue<long>(out var n) && pending.TryGetValue(n, out var reply))
                     {
                         if (msg["error"] is JsonObject err)
-                            reply.TrySetException(new AcpException((int)(err.Num("code") ?? 0), err.Str("message") ?? "Agent error", err["data"]?.DeepClone()));
+                            reply.TrySetException(new AcpException((int)(err.Num("code") ?? 0), err.Str("message") ?? "Agent error"));
                         else
                             reply.TrySetResult(msg["result"]?.DeepClone());
                     }

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.WebSockets;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
@@ -474,13 +473,10 @@ sealed class SpotifyApp : IDisposable
         var needsLogin = running && !connected && await NeedsLogin();
         return new JsonObject
         {
-            ["supported"] = true,
             ["exe"] = FindExe(exePath),
-            ["running"] = running,
             ["connected"] = connected,
             ["needsLogin"] = needsLogin,
             ["needsRestart"] = running && !connected && !needsLogin,
-            ["startedByMaestro"] = StartedByUs(Pids()),
             ["autostart"] = AutostartStatus(),
         };
     }
