@@ -155,7 +155,9 @@ src/Maestro/
   MainForm.cs           the window: WebView2 showing the UI; /api/* requests are answered in-process (no server/port)
   Api.cs                the API routes the UI calls
   Agent.cs              AI agent access: the pipe the app listens on, `Maestro.exe mcp` (MCP server), `Maestro.exe agent`
-  AgentChat.cs          the Agent panel's backend: installs and runs ACP agents with the chosen access level, streams replies
+  AgentChat.cs          the Agent panel's backend: runs ACP agents with the chosen access level, streams replies
+  AgentCatalog.cs       the agents the panel offers: the featured ones and the rest of the ACP registry
+  AgentInstaller.cs     finds agents installed on this PC, and installs new ones when asked
   AgentAccess.cs        the four access levels (minimal, recommended, full, custom) mapped to each agent's settings
   Acp.cs                a client for the Agent Client Protocol, which the panel's agents speak
   AgentTools.cs         the tools agents get, with their descriptions and parameters
@@ -174,8 +176,17 @@ src/Maestro/
   MediaKeys.cs          hardware media keys, taken as hotkeys so the hidden Spotify never reacts to them
   WinRt.cs              what MediaControls.cs and MediaKeys.cs share to call WinRT
   NativeMethods.cs      Win32 calls (window hiding, single instance, dark title bar)
-  wwwroot/              the player UI (plain HTML/CSS/JS), embedded in the exe; agent.js runs agents' tool calls,
-                        chat.js is the Agent panel
+  wwwroot/              the player UI (plain HTML/CSS/JS), embedded in the exe. index.html loads its scripts in order,
+                        and they share one global scope:
+    util.js, state.js     helpers and icons; the UI's state and saving it
+    youtube.js, spotify.js, soundcloud.js
+                          the three engines
+    player.js, queue.js   the player over them; the queue and autoplay
+    library.js            playlists and favorites
+    render.js, views.js, home.js, search.js, dialogs.js
+                          drawing: shared parts, the main views, the home page, search, dialogs and settings
+    app.js                drag and drop, wiring, and startup
+    agent.js, chat.js     agents' tool calls; the Agent panel
 tests/Maestro.Tests/    tests for the C# code
 tests/ui/               tests for the player UI, run in a simulated browser (jsdom)
 install.ps1             the one-line installer / updater / uninstaller
