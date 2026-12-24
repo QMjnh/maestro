@@ -51,7 +51,6 @@ static class AgentAccess
         {
             ["level"] = level,
             ["custom"] = new JsonArray([.. s.AgentCustom.Select(id => (JsonNode)id)]),
-            ["recommended"] = new JsonArray([.. Recommended.Select(id => (JsonNode)id)]),
             ["capabilities"] = new JsonArray([.. Capabilities.Select(c => (JsonNode)new JsonObject
             {
                 ["id"] = c.Id,

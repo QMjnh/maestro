@@ -79,7 +79,7 @@ in the chat (*Searching "daft punk"*, *Adding 5 songs to the queue*), and the pl
 - **Switching agents** mid-conversation keeps the conversation's context.
 - **Model and effort pickers** sit under the message box. The lists come from the agent itself, so new models show up
   without a Maestro update. Maestro remembers your picks for each agent.
-- **Access levels**, set in the panel or in Settings:
+- **Access levels**, set with the shield button under the message box:
 
   | Level | What the agent can use |
   |---|---|

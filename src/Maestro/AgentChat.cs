@@ -11,61 +11,34 @@ namespace Maestro;
 
 /// <summary>
 /// The backend of the Agent panel: a chat with an AI agent that controls Maestro through its own tools (Agent.cs).
-/// Agents are driven over the Agent Client Protocol (Acp.cs) through the official ACP registry (Claude, Codex,
-/// Cursor, Antigravity, OpenCode, Gemini CLI, GitHub Copilot, and any other Windows-compatible registry agent).
+/// Agents are driven over the Agent Client Protocol (Acp.cs) and come from the official ACP registry: Claude, Codex,
+/// and any other agent in it that runs on Windows.
 /// Nothing is downloaded automatically: uninstalled agents prompt the user to install explicitly. What the agent
 /// may do besides Maestro's tools is up to the user (AgentAccess.cs). Events stream as {chat: event} messages.
 /// </summary>
 sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
 {
-    sealed record BinaryDist(string Archive, string Cmd, string[] Args, Dictionary<string, string> Env, string? Sha256);
-    sealed record NpxDist(string Package, string[] Args, Dictionary<string, string> Env);
-    sealed record AgentInfo(
-        string Id,
-        string Name,
-        string Version,
-        string Description,
-        string SignIn,
-        bool Featured,
-        BinaryDist? Binary,
-        NpxDist? Npx,
-        string[]? LoginArgs = null,
-        string[]? PathCommands = null,
-        string[]? NativeCli = null);
+    /// <summary>An agent from the ACP registry. Source is a download (with the command to run inside it as Cmd), or an npm
+    /// package when Cmd is null.</summary>
+    sealed record AgentInfo(string Id, string Name, string Version, string Description, string Source, string? Cmd, string[] Args,
+        Dictionary<string, string> Env, string? Sha256, FeaturedAgent? Featured)
+    {
+        public string SignIn => Featured?.SignIn ?? $"Sign in to {Name} and try again.";
+    }
 
-    // Built-in featured agents (with offline fallback distributions). RefreshRegistry() updates them from the live
-    // ACP registry and appends all other Windows-compatible registry agents.
-    static readonly AgentInfo[] BuiltIn =
+    /// <summary>What the registry doesn't say about the agents shown first. Commands are how it runs when it's already on
+    /// PATH, and NativeCli is the agent's own CLI when what Maestro installs is a separate adapter for it.</summary>
+    sealed record FeaturedAgent(string Id, string Name, string SignIn, string[] Commands, string[]? LoginArgs = null, string[]? NativeCli = null);
+
+    static readonly FeaturedAgent[] Featured =
     [
-        new("claude-acp", "Claude", "0.109.1", "Anthropic's Claude coding agent",
-            "Open a terminal, run claude, and sign in.", true, null,
-            new("@agentclientprotocol/claude-agent-acp@0.109.1", [], []),
-            null, ["claude-agent-acp.cmd", "claude-agent-acp.exe"], ["claude.exe", "claude.cmd"]),
-        new("codex-acp", "Codex", "2.9.0", "OpenAI's Codex coding agent",
-            "Open a terminal and run codex login.", true, null,
-            new("@agentclientprotocol/codex-acp@2.9.0", [], []),
-            null, ["codex-acp.cmd", "codex-acp.exe"], ["codex.exe", "codex.cmd"]),
-        new("cursor", "Cursor", "2026.11.19", "Cursor's coding agent",
-            "Sign in with Cursor Login, or open a terminal to sign in.", true,
-            new("https://downloads.cursor.com/lab/2026.11.19-f005e9d/windows/x64/agent-cli-package.zip",
-                @"./dist-package\cursor-agent.cmd", ["acp"], [], null), null,
-            ["login"], ["cursor-agent.cmd", "cursor-agent.exe"], ["cursor.cmd", "cursor.exe"]),
-        new("antigravity-acp", "Antigravity", "1.5.2", "Google Antigravity coding agent",
-            "Sign in to Google Antigravity.", true,
-            new("https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-x86_64.zip",
-                "./agy_acp_server.exe", [], [], "5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6"), null,
-            null, ["agy_acp_server.exe"]),
-        new("opencode", "OpenCode", "2.3.2", "The open source coding agent",
-            "Open a terminal and run opencode auth login.", true,
-            new("https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-windows-x64.zip",
-                "./opencode.exe", ["acp"], [], "8ad59f1992a0594d8bd72b5ed3be1f5bfffcd9d1756853eec7e5d3141c25be1f"), null,
-            ["auth", "login"], ["opencode.exe", "opencode.cmd"]),
-        new("gemini", "Gemini CLI", "0.70.0", "Google's official CLI for Gemini",
-            "Open a terminal and run gemini to sign in.", true, null,
-            new("@google/gemini-cli@0.70.0", ["--acp"], []), []),
-        new("github-copilot-cli", "GitHub Copilot", "1.0.114", "GitHub's AI pair programmer",
-            "Open a terminal and run copilot to sign in with GitHub.", true, null,
-            new("@github/copilot@1.0.114", ["--acp"], []), ["login"]),
+        new("claude-acp", "Claude", "Open a terminal, run claude, and sign in.", ["claude-agent-acp.cmd", "claude-agent-acp.exe"], NativeCli: ["claude.exe", "claude.cmd"]),
+        new("codex-acp", "Codex", "Open a terminal and run codex login.", ["codex-acp.cmd", "codex-acp.exe"], NativeCli: ["codex.exe", "codex.cmd"]),
+        new("cursor", "Cursor", "Sign in with Cursor Login, or open a terminal to sign in.", ["cursor-agent.cmd", "cursor-agent.exe"], ["login"], ["cursor.cmd", "cursor.exe"]),
+        new("antigravity-acp", "Antigravity", "Sign in to Google Antigravity.", []),
+        new("opencode", "OpenCode", "Open a terminal and run opencode auth login.", ["opencode.exe", "opencode.cmd"], ["auth", "login"]),
+        new("gemini", "Gemini CLI", "Open a terminal and run gemini to sign in.", [], []),
+        new("github-copilot-cli", "GitHub Copilot", "Open a terminal and run copilot to sign in with GitHub.", [], ["login"]),
     ];
 
     const string Registry = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -85,7 +58,6 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     string? account;
     string? sessionId;
     JsonArray? configOptions;
-    string? resumeError;
     bool inlineInstructions; // the agent can't take a system prompt, so the first message carries it
     volatile bool busy;
 
@@ -93,28 +65,24 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
 
     public async Task<JsonNode> List()
     {
-        await RefreshRegistry();
-        var node = FindNode() != null;
+        var node = HasNode();
         return new JsonObject
         {
-            ["agents"] = new JsonArray([.. Catalog().Select(a =>
+            ["agents"] = new JsonArray([.. (await Catalog()).Select(a =>
             {
                 var installed = FindInstalled(a) != null;
-                var needsNode = a.Binary == null;
-                var available = installed || !needsNode || node;
+                var available = installed || a.Cmd != null || node;
                 return (JsonNode)new JsonObject
                 {
                     ["id"] = a.Id,
                     ["name"] = a.Name,
                     ["description"] = a.Description,
-                    ["featured"] = a.Featured,
+                    ["featured"] = a.Featured != null,
                     ["installed"] = installed,
                     ["available"] = available,
                     ["problem"] = available ? null : "Needs Node.js (nodejs.org)",
-                    ["distribution"] = a.Binary != null ? "binary" : "npx",
                 };
             })]),
-            ["current"] = Snapshot(),
             ["access"] = AgentAccess.Describe(),
         };
     }
@@ -136,21 +104,15 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         return AgentAccess.Describe();
     }
 
-    /// <summary>Explicitly install an agent's binary or npm package into Maestro's local cache.</summary>
+    /// <summary>Explicitly install an agent into Maestro's local folder.</summary>
     public async Task<JsonNode> Install(string agentId)
     {
-        await RefreshRegistry();
-        var info = Catalog().FirstOrDefault(a => a.Id == agentId) ?? throw new ArgumentException("Unknown agent " + agentId);
+        var info = await Find(agentId);
         await gate.WaitAsync();
         try
         {
-            if (info.Binary is { } bin)
-                await InstallBinary(info, bin);
-            else if (info.Npx is { } npx)
-                await InstallNpm(info, npx);
-            else
-                throw new InvalidOperationException($"{info.Name} has no Windows package in the ACP registry.");
-            return new JsonObject { ["ok"] = true, ["id"] = info.Id, ["installed"] = true };
+            await Install(info);
+            return new JsonObject { ["ok"] = true };
         }
         finally
         {
@@ -162,17 +124,10 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     /// Never downloads automatically: returns <c>needsInstall</c> when the agent isn't installed yet.</summary>
     public async Task<JsonNode> Connect(string agentId, string? resume)
     {
-        // Featured agents start from the built-in definitions; only other registry agents wait for the registry.
-        var info = Catalog().FirstOrDefault(a => a.Id == agentId);
-        if (info == null)
-        {
-            await RefreshRegistry();
-            info = Catalog().FirstOrDefault(a => a.Id == agentId) ?? throw new ArgumentException("Unknown agent " + agentId);
-        }
+        var info = await Find(agentId);
         await gate.WaitAsync();
         try
         {
-            // By id: the registry may have refreshed the definition since this agent started.
             if (conn is { Alive: true } && agent?.Id == info.Id && sessionId != null && (resume == null || resume == sessionId))
                 return Snapshot();
 
@@ -190,7 +145,6 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
                 await Start(info, installed);
             }
             sessionId = null;
-            resumeError = null;
             try
             {
                 var resumed = false;
@@ -202,10 +156,7 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
                         resumed = await TryResume(resume, "session/load");
                 }
                 if (!resumed) await NewSessionLocked();
-                var snap = Snapshot();
-                snap["resumed"] = resumed;
-                if (resume != null && !resumed) snap["resumeError"] = resumeError ?? "This agent can't continue earlier chats.";
-                return snap;
+                return Snapshot();
             }
             catch (AcpException e) when (e.Code == -32000)
             {
@@ -285,16 +236,11 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     public async Task<JsonNode> SetOption(string configId, JsonNode? value)
     {
         if (conn is not { Alive: true } c || sessionId == null) throw new InvalidOperationException("The agent isn't connected.");
-        if (configId == "__legacy_model")
+        if (configId is "__legacy_model" or "__legacy_mode")
         {
-            await c.Request("session/set_model", new JsonObject { ["sessionId"] = sessionId, ["modelId"] = value?.DeepClone() }, TimeSpan.FromSeconds(30));
-            UpdateOptionValue(configId, value);
-            return Snapshot();
-        }
-        if (configId == "__legacy_mode")
-        {
-            await c.Request("session/set_mode", new JsonObject { ["sessionId"] = sessionId, ["modeId"] = value?.DeepClone() }, TimeSpan.FromSeconds(30));
-            UpdateOptionValue(configId, value);
+            var kind = configId["__legacy_".Length..];
+            await c.Request("session/set_" + kind, new JsonObject { ["sessionId"] = sessionId, [kind + "Id"] = value?.DeepClone() }, TimeSpan.FromSeconds(30));
+            if (Option(configId) is { } option) option["currentValue"] = value?.DeepClone();
             return Snapshot();
         }
         var p = new JsonObject { ["sessionId"] = sessionId, ["configId"] = configId };
@@ -314,31 +260,28 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     {
         if (conn is not { Alive: true } c || agent == null) throw new InvalidOperationException("The agent isn't running.");
         var installed = FindInstalled(agent) ?? throw new InvalidOperationException($"{agent.Name} isn't installed.");
-        if (methodId == "__terminal_login" && agent.LoginArgs != null)
+        var login = methodId == "__terminal_login" ? agent.Featured?.LoginArgs : null;
+        if (login == null)
         {
-            var command = BuildTerminalCommand(installed, agent.LoginArgs);
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/k \"{command}\"") { UseShellExecute = true })?.Dispose();
-            return new JsonObject { ["terminal"] = true };
+            var method = authMethods.OfType<JsonObject>().FirstOrDefault(m => m.Str("id") == methodId) ?? throw new ArgumentException("Unknown sign-in method");
+            if (method.Str("type") != "terminal")
+            {
+                await c.Request("authenticate", new JsonObject { ["methodId"] = methodId }, TimeSpan.FromMinutes(5));
+                return new JsonObject { ["ok"] = true };
+            }
+            login = method["args"].Deserialize<string[]>() is { Length: > 0 } args ? args : agent.Args;
         }
-        var method = authMethods.OfType<JsonObject>().FirstOrDefault(m => m.Str("id") == methodId)
-            ?? throw new ArgumentException("Unknown sign-in method");
-        if (method.Str("type") == "terminal")
-        {
-            var extra = (method["args"] as JsonArray)?.Select(a => a?.GetValue<string>() ?? "").ToArray();
-            var command = BuildTerminalCommand(installed, extra is { Length: > 0 } ? extra : null);
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/k \"{command}\"") { UseShellExecute = true })?.Dispose();
-            return new JsonObject { ["terminal"] = true };
-        }
-        await c.Request("authenticate", new JsonObject { ["methodId"] = methodId }, TimeSpan.FromMinutes(5));
-        return new JsonObject { ["ok"] = true };
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/k \"{CommandLine([.. installed, .. login])}\"") { UseShellExecute = true })?.Dispose();
+        return new JsonObject { ["terminal"] = true };
     }
 
     // ---- connection --------------------------------------------------------------------------------------------------
 
-    async Task Start(AgentInfo info, InstalledLaunch installed)
+    async Task Start(AgentInfo info, string[] installed)
     {
         Directory.CreateDirectory(Workspace);
-        var start = CreateStartInfo(installed);
+        var start = StartInfo([.. installed, .. info.Args], Workspace);
+        foreach (var (k, v) in info.Env) start.Environment[k] = v;
         if (info.Id == "codex-acp") start.Environment["CODEX_CONFIG"] = AgentAccess.CodexConfig(CodexMcpServers()).ToJsonString();
 
         agent = info;
@@ -439,8 +382,7 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         }
         catch (Exception e) when (e is AcpException or TimeoutException)
         {
-            resumeError = e.Message;
-            return false;
+            return false; // the page carries the conversation over to a new session
         }
     }
 
@@ -498,49 +440,28 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     static JsonArray ExtractConfigOptions(JsonNode? sessionResult)
     {
         var list = sessionResult?["configOptions"]?.DeepClone() as JsonArray ?? [];
-        var hasModel = list.OfType<JsonObject>().Any(o => o.Str("category") == "model" || o.Str("id") == "model");
-        if (!hasModel && sessionResult?["models"] is JsonObject models && models["availableModels"] is JsonArray availModels && availModels.Count > 0)
-        {
-            list.Add(new JsonObject
-            {
-                ["id"] = "__legacy_model",
-                ["category"] = "model",
-                ["name"] = "Model",
-                ["type"] = "select",
-                ["currentValue"] = models.Str("currentModelId"),
-                ["options"] = new JsonArray([.. availModels.OfType<JsonObject>().Select(m => (JsonNode)new JsonObject
-                {
-                    ["value"] = m.Str("modelId") ?? m.Str("id") ?? "",
-                    ["name"] = m.Str("name") ?? m.Str("modelId") ?? "",
-                    ["description"] = m.Str("description"),
-                })]),
-            });
-        }
-        var hasMode = list.OfType<JsonObject>().Any(o => o.Str("category") == "mode" || o.Str("id") == "mode");
-        if (!hasMode && sessionResult?["modes"] is JsonObject modes && modes["availableModes"] is JsonArray availModes && availModes.Count > 0)
-        {
-            list.Add(new JsonObject
-            {
-                ["id"] = "__legacy_mode",
-                ["category"] = "mode",
-                ["name"] = "Mode",
-                ["type"] = "select",
-                ["currentValue"] = modes.Str("currentModeId"),
-                ["options"] = new JsonArray([.. availModes.OfType<JsonObject>().Select(m => (JsonNode)new JsonObject
-                {
-                    ["value"] = m.Str("id") ?? "",
-                    ["name"] = m.Str("name") ?? m.Str("id") ?? "",
-                    ["description"] = m.Str("description"),
-                })]),
-            });
-        }
+        AddLegacy("model", "Model", sessionResult?["models"], "currentModelId", "availableModels", "modelId");
+        AddLegacy("mode", "Mode", sessionResult?["modes"], "currentModeId", "availableModes", "id");
         return list;
-    }
 
-    void UpdateOptionValue(string id, JsonNode? value)
-    {
-        if (configOptions?.OfType<JsonObject>().FirstOrDefault(o => o.Str("id") == id) is { } opt)
-            opt["currentValue"] = value?.DeepClone();
+        void AddLegacy(string kind, string name, JsonNode? old, string current, string available, string id)
+        {
+            if (list.Any(o => o.Str("category") == kind || o.Str("id") == kind) || old.At(available) is not JsonArray { Count: > 0 } choices) return;
+            list.Add(new JsonObject
+            {
+                ["id"] = "__legacy_" + kind,
+                ["category"] = kind,
+                ["name"] = name,
+                ["type"] = "select",
+                ["currentValue"] = old.Str(current),
+                ["options"] = new JsonArray([.. choices.Select(c => (JsonNode)new JsonObject
+                {
+                    ["value"] = c.Str(id) ?? c.Str("id") ?? "",
+                    ["name"] = c.Str("name") ?? c.Str(id) ?? "",
+                    ["description"] = c.Str("description"),
+                })]),
+            });
+        }
     }
 
     /// <summary>The MCP servers in the user's Codex config, so they can be turned off for Maestro's sessions.</summary>
@@ -560,480 +481,32 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     [GeneratedRegex(@"^\s*\[mcp_servers\.(""[^""]+""|'[^']+'|[A-Za-z0-9_-]+)\]", RegexOptions.Multiline)]
     private static partial Regex McpServerTable();
 
-    // ---- local install detection & explicit installation -----------------------------------------------------------
+    // ---- finding and installing agents -----------------------------------------------------------------------------
 
-    sealed record InstalledLaunch(string File, string[] PrefixArgs, string[] Args, Dictionary<string, string> Env);
-
-    /// <summary>Locate an already-installed adapter (Maestro's local cache, npm's _npx cache, global npm
-    /// packages, or a known native ACP CLI on PATH). Returns null if not installed — never downloads.</summary>
-    static InstalledLaunch? FindInstalled(AgentInfo info)
+    /// <summary>The agents that run on Windows, from the ACP registry (read once per run): the featured ones, then the
+    /// rest by name. The last copy is kept on disk for when the registry can't be reached.</summary>
+    async Task<List<AgentInfo>> Catalog()
     {
-        // 1. Maestro's own cache (%LOCALAPPDATA%\Maestro\agents\<id>\<version>).
-        var agentDir = Path.Combine(AgentCache, SafeSegment(info.Id));
-        if (Directory.Exists(agentDir))
-        {
-            var candidates = new List<string>();
-            var exact = Path.Combine(agentDir, SafeSegment(info.Version));
-            if (Directory.Exists(exact)) candidates.Add(exact);
-            foreach (var d in Directory.GetDirectories(agentDir).OrderByDescending(Directory.GetLastWriteTimeUtc))
-                if (!Path.GetFullPath(d).Equals(Path.GetFullPath(exact), StringComparison.OrdinalIgnoreCase))
-                    candidates.Add(d);
-
-            foreach (var dir in candidates)
-            {
-                if (!File.Exists(Path.Combine(dir, ".ready"))) continue;
-                if (info.Binary is { } bin && ResolveBinaryPath(dir, bin.Cmd) is { } binExe)
-                    return new InstalledLaunch(binExe, [], bin.Args, bin.Env);
-                if (info.Npx is { } npx && ResolveNpmLaunch(dir, npx) is { } npmLaunch)
-                    return npmLaunch;
-            }
-        }
-
-        // 2. Existing npm installs (npx cache and global node_modules), preferring the newest matching package version.
-        if (info.Npx is { } npmDist)
-        {
-            var best = FindExistingNpmPackage(npmDist);
-            if (best != null) return best;
-        }
-
-        // 3. Native ACP CLIs already installed by the user on PATH (e.g. opencode, cursor-agent, claude-agent-acp).
-        if (info.PathCommands is { Length: > 0 })
-        {
-            var args = info.Binary?.Args ?? info.Npx?.Args ?? [];
-            var env = info.Binary?.Env ?? info.Npx?.Env ?? [];
-            foreach (var cmd in info.PathCommands)
-            {
-                if (FindOnPath(cmd) is { } found)
-                    return new InstalledLaunch(found, [], args, env);
-            }
-        }
-        return null;
-    }
-
-    /// <summary>Search npm's _npx cache and global node_modules for an already-installed copy of the package,
-    /// without invoking npm or downloading anything.</summary>
-    static InstalledLaunch? FindExistingNpmPackage(NpxDist npx)
-    {
-        var pkgName = PackageName(npx.Package);
-        var pkgRel = pkgName.Replace('/', Path.DirectorySeparatorChar);
-        var roots = new List<string>();
-
-        // _npx cache directories (each hashed subdirectory has its own node_modules/).
-        foreach (var cacheDir in NpmCacheDirs())
-        {
-            var npxDir = Path.Combine(cacheDir, "_npx");
-            if (!Directory.Exists(npxDir)) continue;
-            try
-            {
-                foreach (var hashDir in Directory.GetDirectories(npxDir))
-                    roots.Add(hashDir);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-
-        // Global npm prefix directories (prefix/node_modules/<pkg>).
-        foreach (var prefix in NpmPrefixDirs())
-            roots.Add(prefix);
-
-        InstalledLaunch? best = null;
-        Version? bestVer = null;
-        foreach (var root in roots)
-        {
-            var pkgJson = Path.Combine(root, "node_modules", pkgRel, "package.json");
-            if (!File.Exists(pkgJson)) continue;
-            var launch = ResolveNpmLaunch(root, npx);
-            if (launch == null) continue;
-            var ver = ReadPackageVersion(pkgJson);
-            if (best == null || (ver != null && (bestVer == null || ver > bestVer)))
-            {
-                best = launch;
-                bestVer = ver;
-            }
-        }
-        return best;
-    }
-
-    static Version? ReadPackageVersion(string pkgJsonPath)
-    {
-        try
-        {
-            var s = JsonNode.Parse(File.ReadAllText(pkgJsonPath)).Str("version");
-            if (string.IsNullOrEmpty(s)) return null;
-            var core = s.Split('-', '+')[0];
-            return Version.TryParse(core, out var v) ? v : null;
-        }
-        catch (Exception e) when (e is IOException or JsonException) { return null; }
-    }
-
-    static IEnumerable<string> NpmCacheDirs()
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var candidates = new[]
-        {
-            Environment.GetEnvironmentVariable("NPM_CONFIG_CACHE"),
-            Environment.GetEnvironmentVariable("npm_config_cache"),
-            ReadNpmrc("cache"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "npm-cache"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm-cache"),
-        };
-        foreach (var c in candidates)
-            if (!string.IsNullOrWhiteSpace(c) && Directory.Exists(c) && seen.Add(Path.GetFullPath(c)))
-                yield return c;
-    }
-
-    static IEnumerable<string> NpmPrefixDirs()
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var candidates = new List<string?>
-        {
-            Environment.GetEnvironmentVariable("NPM_CONFIG_PREFIX"),
-            Environment.GetEnvironmentVariable("npm_config_prefix"),
-            ReadNpmrc("prefix"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
-        };
-        if (FindOnPath("npm.cmd") is { } npmCmd) candidates.Add(Path.GetDirectoryName(npmCmd));
-        foreach (var c in candidates)
-            if (!string.IsNullOrWhiteSpace(c) && Directory.Exists(Path.Combine(c, "node_modules")) && seen.Add(Path.GetFullPath(c)))
-                yield return c;
-    }
-
-    static string? ReadNpmrc(string key)
-    {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".npmrc");
-        try
-        {
-            if (!File.Exists(path)) return null;
-            foreach (var raw in File.ReadAllLines(path))
-            {
-                var line = raw.Trim();
-                if (line.Length == 0 || line[0] is '#' or ';') continue;
-                var eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                if (!line[..eq].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
-                return line[(eq + 1)..].Trim().Trim('"', '\'');
-            }
-        }
-        catch (IOException) { }
-        return null;
-    }
-
-    static ProcessStartInfo CreateStartInfo(InstalledLaunch launch)
-    {
-        var allArgs = launch.PrefixArgs.Concat(launch.Args).ToArray();
-        ProcessStartInfo start;
-        if (launch.File.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || launch.File.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
-        {
-            var cmdLine = string.Join(" ", new[] { launch.File }.Concat(allArgs).Select(Quote));
-            start = new ProcessStartInfo("cmd.exe", $"/d /s /c \"{cmdLine}\"") { WorkingDirectory = Workspace };
-        }
-        else
-        {
-            start = new ProcessStartInfo(launch.File) { WorkingDirectory = Workspace };
-            foreach (var a in allArgs) start.ArgumentList.Add(a);
-        }
-        foreach (var (k, v) in launch.Env) start.Environment[k] = v;
-        return start;
-    }
-
-    static string BuildTerminalCommand(InstalledLaunch launch, string[]? overrideArgs)
-    {
-        var args = overrideArgs ?? launch.Args;
-        return string.Join(" ", new[] { launch.File }.Concat(launch.PrefixArgs).Concat(args).Select(Quote));
-    }
-
-    async Task InstallBinary(AgentInfo info, BinaryDist bin)
-    {
-        var agentDir = Path.Combine(AgentCache, SafeSegment(info.Id));
-        var dir = Path.Combine(agentDir, SafeSegment(info.Version));
-        if (File.Exists(Path.Combine(dir, ".ready")) && ResolveBinaryPath(dir, bin.Cmd) != null) return;
-
-        Status("installing", $"Downloading {info.Name}…");
-        Directory.CreateDirectory(agentDir);
-        var tmpArchive = Path.Combine(agentDir, $"download-{Guid.NewGuid():N}");
-        var tmpDir = Path.Combine(agentDir, $"extract-{Guid.NewGuid():N}");
-        try
-        {
-            await Net.DownloadFile(bin.Archive, tmpArchive);
-            if (!string.IsNullOrEmpty(bin.Sha256))
-            {
-                await using var fs = File.OpenRead(tmpArchive);
-                var hash = Convert.ToHexString(await SHA256.HashDataAsync(fs));
-                if (!hash.Equals(bin.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"Download verification failed for {info.Name}.");
-            }
-
-            Directory.CreateDirectory(tmpDir);
-            var urlPath = new Uri(bin.Archive).AbsolutePath;
-            if (urlPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            {
-                ZipFile.ExtractToDirectory(tmpArchive, tmpDir, overwriteFiles: true);
-            }
-            else if (urlPath.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || urlPath.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
-            {
-                await using var fs = File.OpenRead(tmpArchive);
-                await using var gz = new GZipStream(fs, CompressionMode.Decompress);
-                await TarFile.ExtractToDirectoryAsync(gz, tmpDir, overwriteFiles: true);
-            }
-            else
-            {
-                var rel = CleanRelPath(bin.Cmd);
-                var dest = Path.GetFullPath(Path.Combine(tmpDir, rel));
-                if (!dest.StartsWith(Path.GetFullPath(tmpDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"Invalid binary path for {info.Name}.");
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                File.Move(tmpArchive, dest, overwrite: true);
-            }
-
-            if (ResolveBinaryPath(tmpDir, bin.Cmd) == null)
-                throw new InvalidOperationException($"Couldn't find {Path.GetFileName(bin.Cmd)} inside {info.Name}'s download.");
-
-            CommitCacheDir(agentDir, tmpDir, dir, info.Version);
-        }
-        finally
-        {
-            try { if (File.Exists(tmpArchive)) File.Delete(tmpArchive); } catch (IOException) { }
-            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
-        }
-    }
-
-    async Task InstallNpm(AgentInfo info, NpxDist npx)
-    {
-        var node = FindNode() ?? throw new InvalidOperationException($"{info.Name} needs Node.js. Install it from nodejs.org, then try again.");
-        var agentDir = Path.Combine(AgentCache, SafeSegment(info.Id));
-        var dir = Path.Combine(agentDir, SafeSegment(info.Version));
-        if (File.Exists(Path.Combine(dir, ".ready")) && ResolveNpmLaunch(dir, npx) != null) return;
-
-        Status("installing", $"Installing {info.Name}…");
-        Directory.CreateDirectory(agentDir);
-        var tmpDir = Path.Combine(agentDir, $"npm-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tmpDir);
-        try
-        {
-            string[] npmArgs = ["install", "--prefix", tmpDir, "--no-audit", "--no-fund", "--loglevel=error", npx.Package];
-            ProcessStartInfo start;
-            if (node.NpmCli != null)
-            {
-                start = new ProcessStartInfo(node.NodeExe) { WorkingDirectory = tmpDir };
-                start.ArgumentList.Add(node.NpmCli);
-                foreach (var a in npmArgs) start.ArgumentList.Add(a);
-            }
-            else if (node.NpmCmd != null)
-            {
-                var cmdLine = string.Join(" ", new[] { node.NpmCmd }.Concat(npmArgs).Select(Quote));
-                start = new ProcessStartInfo("cmd.exe", $"/d /s /c \"{cmdLine}\"") { WorkingDirectory = tmpDir };
-            }
-            else
-            {
-                throw new InvalidOperationException("Couldn't find npm next to Node.js.");
-            }
-            start.RedirectStandardOutput = start.RedirectStandardError = true;
-            start.UseShellExecute = false;
-            start.CreateNoWindow = true;
-
-            using var proc = Process.Start(start) ?? throw new InvalidOperationException("Couldn't start npm.");
-            var stderrTask = proc.StandardError.ReadToEndAsync();
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-            try { await proc.WaitForExitAsync(cts.Token); }
-            catch (OperationCanceledException)
-            {
-                try { proc.Kill(entireProcessTree: true); } catch { }
-                throw new InvalidOperationException($"Timed out installing {info.Name}.");
-            }
-            var stderr = (await stderrTask).Trim();
-            _ = await stdoutTask;
-            if (proc.ExitCode != 0)
-            {
-                var lastLine = stderr.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
-                throw new InvalidOperationException($"Couldn't install {info.Name}: {lastLine ?? $"npm exited with code {proc.ExitCode}"}");
-            }
-
-            if (ResolveNpmLaunch(tmpDir, npx) == null)
-                throw new InvalidOperationException($"Installed {info.Name}, but couldn't find its executable.");
-
-            CommitCacheDir(agentDir, tmpDir, dir, info.Version);
-        }
-        finally
-        {
-            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
-        }
-    }
-
-    static void CommitCacheDir(string agentDir, string tmpDir, string dir, string version)
-    {
-        File.WriteAllText(Path.Combine(tmpDir, ".ready"), version);
-        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-        Directory.Move(tmpDir, dir);
-
-        foreach (var old in Directory.GetDirectories(agentDir))
-        {
-            if (Path.GetFullPath(old).Equals(Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase)) continue;
-            try { Directory.Delete(old, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    /// <summary>Resolve an installed npm package's runnable entry point directly (no npx, zero auto-download).</summary>
-    static InstalledLaunch? ResolveNpmLaunch(string dir, NpxDist npx)
-    {
-        var pkgName = PackageName(npx.Package);
-        var pkgDir = Path.Combine(dir, "node_modules", pkgName.Replace('/', Path.DirectorySeparatorChar));
-        var pkgJsonPath = Path.Combine(pkgDir, "package.json");
-        if (File.Exists(pkgJsonPath))
-        {
-            try
-            {
-                var pkg = JsonNode.Parse(File.ReadAllText(pkgJsonPath));
-                string? binRel = null;
-                if (pkg?["bin"] is JsonValue sv && sv.TryGetValue<string>(out var s)) binRel = s;
-                else if (pkg?["bin"] is JsonObject obj)
-                    binRel = obj.Select(kv => kv.Value is JsonValue v && v.TryGetValue<string>(out var b) ? b : null).FirstOrDefault(b => !string.IsNullOrEmpty(b));
-
-                if (!string.IsNullOrEmpty(binRel))
-                {
-                    var target = Path.GetFullPath(Path.Combine(pkgDir, CleanRelPath(binRel)));
-                    if (File.Exists(target))
-                    {
-                        if (target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                            target.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
-                            target.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
-                            return new InstalledLaunch(target, [], npx.Args, npx.Env);
-
-                        var node = FindNode();
-                        if (node?.NodeExe != null)
-                            return new InstalledLaunch(node.NodeExe, [target], npx.Args, npx.Env);
-                    }
-                }
-            }
-            catch (Exception e) when (e is IOException or JsonException) { }
-        }
-
-        var binDir = Path.Combine(dir, "node_modules", ".bin");
-        if (Directory.Exists(binDir))
-        {
-            var cmd = Directory.EnumerateFiles(binDir, "*.cmd").FirstOrDefault();
-            if (cmd != null) return new InstalledLaunch(cmd, [], npx.Args, npx.Env);
-        }
-        return null;
-    }
-
-    static string PackageName(string spec)
-    {
-        var at = spec.LastIndexOf('@');
-        return at > 0 ? spec[..at] : spec;
-    }
-
-    static string CleanRelPath(string p)
-    {
-        var s = p.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
-        while (s.StartsWith("." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) s = s[2..];
-        return s.TrimStart(Path.DirectorySeparatorChar);
-    }
-
-    static string? ResolveBinaryPath(string root, string cmd)
-    {
-        var rootFull = Path.GetFullPath(root);
-        var rel = CleanRelPath(cmd);
-        var exact = Path.GetFullPath(Path.Combine(rootFull, rel));
-        if (exact.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(exact))
-            return exact;
-        var fileName = Path.GetFileName(rel);
-        if (string.IsNullOrEmpty(fileName)) return null;
-        return Directory.EnumerateFiles(rootFull, fileName, SearchOption.AllDirectories).FirstOrDefault();
-    }
-
-    static string SafeSegment(string s) =>
-        string.Concat(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_'));
-
-    static string? FindOnPath(string fileName)
-    {
-        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"));
-        foreach (var dir in dirs)
-        {
-            var path = Path.Combine(dir, fileName);
-            if (File.Exists(path)) return path;
-        }
-        return null;
-    }
-
-    sealed record NodeInstall(string NodeExe, string? NpmCli, string? NpmCmd);
-
-    /// <summary>Node.js on PATH (with npm-cli.js beside it or npm.cmd on PATH).</summary>
-    static NodeInstall? FindNode()
-    {
-        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs"));
-        string? nodeExe = null;
-        string? npmCmd = null;
-        foreach (var dir in dirs)
-        {
-            var n = Path.Combine(dir, "node.exe");
-            var cli = Path.Combine(dir, "node_modules", "npm", "bin", "npm-cli.js");
-            if (File.Exists(n) && File.Exists(cli)) return new NodeInstall(n, cli, null);
-            if (nodeExe == null && File.Exists(n)) nodeExe = n;
-            if (npmCmd == null && File.Exists(Path.Combine(dir, "npm.cmd"))) npmCmd = Path.Combine(dir, "npm.cmd");
-        }
-        return nodeExe != null ? new NodeInstall(nodeExe, null, npmCmd) : null;
-    }
-
-    List<AgentInfo> Catalog() => catalog ?? [.. BuiltIn];
-
-    /// <summary>Load all Windows-compatible agents from the ACP registry (once per run), merging into our featured
-    /// list and falling back to built-in definitions when offline.</summary>
-    public async Task RefreshRegistry()
-    {
-        if (catalog != null) return;
         await registryGate.WaitAsync();
         try
         {
-            if (catalog != null) return;
-            var registry = await Net.GetJson(Registry);
-            var byId = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in (registry["agents"] as JsonArray ?? []).OfType<JsonObject>())
-                if (item.Str("id") is { Length: > 0 } id) byId[id] = item;
-
-            var result = new List<AgentInfo>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var b in BuiltIn)
+            if (catalog != null) return catalog;
+            var copy = Path.Combine(AgentCache, "registry.json");
+            JsonNode? registry;
+            try
             {
-                seen.Add(b.Id);
-                if (byId.TryGetValue(b.Id, out var raw))
-                {
-                    var bin = ParseBinary(raw["distribution"]?["binary"] as JsonObject) ?? b.Binary;
-                    var npx = ParseNpx(raw["distribution"]?["npx"] as JsonObject) ?? b.Npx;
-                    var ver = raw.Str("version") is { Length: > 0 } v ? v : b.Version;
-                    var desc = raw.Str("description") is { Length: > 0 } d ? d : b.Description;
-                    result.Add(b with { Version = ver, Description = desc, Binary = bin, Npx = npx });
-                }
-                else
-                {
-                    result.Add(b);
-                }
+                registry = await Net.GetJson(Registry);
+                Directory.CreateDirectory(AgentCache);
+                File.WriteAllText(copy, registry.ToJsonString());
             }
-
-            var extras = new List<AgentInfo>();
-            foreach (var (id, raw) in byId)
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or UpstreamException or JsonException or IOException)
             {
-                if (seen.Contains(id) || id.Equals("opencode-v2", StringComparison.OrdinalIgnoreCase)) continue;
-                var bin = ParseBinary(raw["distribution"]?["binary"] as JsonObject);
-                var npx = ParseNpx(raw["distribution"]?["npx"] as JsonObject);
-                if (bin == null && npx == null) continue;
-                var name = raw.Str("name") ?? id;
-                var ver = raw.Str("version") ?? "latest";
-                var desc = raw.Str("description") ?? "";
-                extras.Add(new AgentInfo(id, name, ver, desc, $"Sign in to {name} and try again.", false, bin, npx));
+                if (!File.Exists(copy)) return []; // offline on the first run: try again next time
+                registry = JsonNode.Parse(File.ReadAllText(copy));
             }
-            extras.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-            result.AddRange(extras);
-            catalog = result;
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or UpstreamException or JsonException)
-        {
-            catalog = [.. BuiltIn]; // offline: use built-in definitions
+            return catalog = [.. (registry?["agents"] as JsonArray ?? []).Select(ReadAgent).OfType<AgentInfo>()
+                .OrderBy(a => a.Featured == null ? Featured.Length : Array.IndexOf(Featured, a.Featured))
+                .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)];
         }
         finally
         {
@@ -1041,45 +514,146 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         }
     }
 
-    static BinaryDist? ParseBinary(JsonObject? binObj)
+    async Task<AgentInfo> Find(string id) =>
+        (await Catalog()).FirstOrDefault(a => a.Id == id) ?? throw new InvalidOperationException("Couldn't find that agent in the ACP registry. Check your internet connection, then try again.");
+
+    /// <summary>A registry entry, or null if it doesn't run on Windows.</summary>
+    static AgentInfo? ReadAgent(JsonNode? a)
     {
-        if (binObj == null) return null;
-        var keys = RuntimeInformation.OSArchitecture == Architecture.Arm64
-            ? new[] { "windows-aarch64", "windows-x86_64" }
-            : new[] { "windows-x86_64" };
-        JsonObject? entry = null;
-        foreach (var k in keys)
+        var arm = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? a.At("distribution.binary.windows-aarch64") : null;
+        var dist = arm ?? a.At("distribution.binary.windows-x86_64") ?? a.At("distribution.npx");
+        var source = dist.Str("archive") ?? dist.Str("package");
+        if (source == null || a.Str("id") is not { Length: > 0 } id || id == "opencode-v2") return null; // opencode-v2 is OpenCode again, under an old id
+        var featured = Featured.FirstOrDefault(f => f.Id == id);
+        return new AgentInfo(id, featured?.Name ?? a.Str("name") ?? id, a.Str("version") ?? "latest", a.Str("description") ?? "", source, dist.Str("cmd"),
+            dist!["args"].Deserialize<string[]>() ?? [], dist["env"].Deserialize<Dictionary<string, string>>() ?? [], dist.Str("sha256"), featured);
+    }
+
+    /// <summary>The command that runs an agent already on this PC: one Maestro installed
+    /// (%LOCALAPPDATA%\Maestro\agents\id\version), or one on PATH. Null if there is none; never downloads.</summary>
+    static string[]? FindInstalled(AgentInfo info)
+    {
+        var dir = Path.Combine(AgentCache, SafeSegment(info.Id));
+        var ours = !Directory.Exists(dir) ? null : Directory.GetDirectories(dir)
+            .Where(d => File.Exists(Path.Combine(d, ".ready")))
+            .OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .Select(d => CommandIn(d, info))
+            .FirstOrDefault(c => c != null);
+        return ours ?? info.Featured?.Commands.Select(FindOnPath).OfType<string>().Select(c => new[] { c }).FirstOrDefault();
+    }
+
+    /// <summary>The command for an agent installed in a folder. An npm package runs with Node directly, because npx could download.</summary>
+    static string[]? CommandIn(string dir, AgentInfo info)
+    {
+        if (info.Cmd != null)
         {
-            if (binObj[k] is JsonObject o) { entry = o; break; }
+            var cmd = info.Cmd.Replace('/', '\\').TrimStart('.', '\\');
+            var exe = Directory.EnumerateFiles(dir, Path.GetFileName(cmd), SearchOption.AllDirectories)
+                .OrderByDescending(f => f.EndsWith('\\' + cmd, StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
+            return exe == null ? null : [exe];
         }
-        if (entry == null) return null;
-        var archive = entry.Str("archive");
-        var cmd = entry.Str("cmd");
-        if (string.IsNullOrEmpty(archive) || string.IsNullOrEmpty(cmd)) return null;
-        return new BinaryDist(archive, cmd, ReadStringArray(entry["args"]), ReadStringMap(entry["env"]), entry.Str("sha256"));
+        var at = info.Source.LastIndexOf('@'); // name@version, where the name can start with @ too
+        var package = Path.GetFullPath(Path.Combine(dir, "node_modules", at > 0 ? info.Source[..at] : info.Source));
+        try
+        {
+            var bin = JsonNode.Parse(File.ReadAllText(Path.Combine(package, "package.json")))?["bin"];
+            var script = bin is JsonObject all ? all.FirstOrDefault().Value : bin;
+            return script != null && FindOnPath("node.exe") is { } node ? [node, Path.GetFullPath(Path.Combine(package, script.GetValue<string>()))] : null;
+        }
+        catch (Exception e) when (e is IOException or JsonException) { return null; }
     }
 
-    static NpxDist? ParseNpx(JsonObject? npxObj)
+    async Task Install(AgentInfo info)
     {
-        if (npxObj == null) return null;
-        var pkg = npxObj.Str("package");
-        if (string.IsNullOrEmpty(pkg)) return null;
-        return new NpxDist(pkg, ReadStringArray(npxObj["args"]), ReadStringMap(npxObj["env"]));
+        Status("installing", $"Installing {info.Name}…");
+        var agentDir = Path.Combine(AgentCache, SafeSegment(info.Id));
+        var dir = Path.Combine(agentDir, SafeSegment(info.Version));
+        var tmp = Path.Combine(agentDir, $"installing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            if (info.Cmd != null) await Download(info, tmp);
+            else await NpmInstall(info, tmp);
+            if (CommandIn(tmp, info) == null) throw new InvalidOperationException($"Installed {info.Name}, but couldn't find its executable.");
+
+            File.WriteAllText(Path.Combine(tmp, ".ready"), info.Version);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            Directory.Move(tmp, dir);
+        }
+        finally
+        {
+            // Older versions, and whatever a failed install left. One that's still running is locked, and goes next time.
+            foreach (var other in Directory.GetDirectories(agentDir).Where(d => d == tmp || (Directory.Exists(dir) && !d.Equals(dir, StringComparison.OrdinalIgnoreCase))))
+            {
+                try { Directory.Delete(other, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
-    static string[] ReadStringArray(JsonNode? node) =>
-        (node as JsonArray)?.Select(n => n?.GetValue<string>()).Where(s => s != null).Cast<string>().ToArray() ?? [];
-
-    static Dictionary<string, string> ReadStringMap(JsonNode? node)
+    static async Task Download(AgentInfo info, string dir)
     {
-        var map = new Dictionary<string, string>();
-        if (node is JsonObject obj)
-            foreach (var (k, v) in obj)
-                if (v is JsonValue jv && jv.TryGetValue<string>(out var s)) map[k] = s;
-        return map;
+        var archive = Path.Combine(dir, "download");
+        await Net.DownloadFile(info.Source, archive);
+        if (info.Sha256 != null)
+        {
+            await using var file = File.OpenRead(archive);
+            if (!Convert.ToHexString(await SHA256.HashDataAsync(file)).Equals(info.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Download verification failed for {info.Name}.");
+        }
+        if (info.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            File.Move(archive, Path.Combine(dir, Path.GetFileName(info.Cmd!)));
+            return;
+        }
+        if (info.Source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ZipFile.ExtractToDirectory(archive, dir);
+        else
+        {
+            await using var gz = new GZipStream(File.OpenRead(archive), CompressionMode.Decompress);
+            await TarFile.ExtractToDirectoryAsync(gz, dir, overwriteFiles: false);
+        }
+        File.Delete(archive);
     }
 
-    static string Quote(string s) => s.Contains(' ') || s.Contains('"') ? "\"" + s.Replace("\"", "\\\"") + "\"" : s;
+    static async Task NpmInstall(AgentInfo info, string dir)
+    {
+        var npm = FindOnPath("npm.cmd") ?? throw new InvalidOperationException($"{info.Name} needs Node.js. Install it from nodejs.org, then try again.");
+        var start = StartInfo([npm, "install", "--prefix", ".", "--no-audit", "--no-fund", "--loglevel=error", info.Source], dir);
+        start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.CreateNoWindow = true;
+        using var proc = Process.Start(start)!;
+        var errors = proc.StandardError.ReadToEndAsync();
+        _ = proc.StandardOutput.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try { await proc.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException)
+        {
+            proc.Kill(entireProcessTree: true);
+            throw new InvalidOperationException($"Timed out installing {info.Name}.");
+        }
+        if (proc.ExitCode != 0)
+            throw new InvalidOperationException($"Couldn't install {info.Name}: {(await errors).Trim().Split('\n')[^1]}");
+    }
+
+    static string SafeSegment(string s) =>
+        string.Concat(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_'));
+
+    static bool HasNode() => FindOnPath("node.exe") != null;
+
+    static string? FindOnPath(string fileName) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"))
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs")) // installed since Maestro started
+            .Select(dir => Path.Combine(dir, fileName))
+            .FirstOrDefault(File.Exists);
+
+    static ProcessStartInfo StartInfo(string[] command, string workingDirectory) =>
+        command[0].EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            ? new("cmd.exe", $"/d /s /c \"{CommandLine(command)}\"") { WorkingDirectory = workingDirectory }
+            : new(command[0], command[1..]) { WorkingDirectory = workingDirectory };
+
+    static string CommandLine(string[] command) =>
+        string.Join(' ', command.Select(s => s.Contains(' ') || s.Contains('"') ? "\"" + s.Replace("\"", "\\\"") + "\"" : s));
 
     // ---- messages from the agent -----------------------------------------------------------------------------------
 
@@ -1152,40 +726,26 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
     JsonObject Snapshot() => new()
     {
         ["agent"] = agent?.Id,
-        ["agentName"] = agent?.Name,
-        ["connected"] = conn is { Alive: true } && sessionId != null,
         ["sessionId"] = sessionId,
         ["account"] = account,
         ["busy"] = busy,
         ["configOptions"] = configOptions?.DeepClone(),
     };
 
-    JsonObject InstallNeeded(AgentInfo info)
+    static JsonObject InstallNeeded(AgentInfo info)
     {
-        var needsNode = info.Binary == null;
-        var hasNode = !needsNode || FindNode() != null;
-        var hasNativeCli = info.NativeCli is { Length: > 0 } && info.NativeCli.Any(c => FindOnPath(c) != null);
-        var message = hasNativeCli
-            ? $"{info.Name}'s ACP adapter isn't installed yet."
-            : $"{info.Name} isn't installed yet.";
-        var detail = !hasNode
-            ? $"{info.Name} needs Node.js to install. Install Node.js first, then try again."
-            : hasNativeCli
-                ? $"{info.Name} is installed on this PC. Install its ACP adapter into Maestro's local folder so Maestro can connect to it."
-                : info.Binary != null
-                    ? $"Downloads {info.Name} ({info.Version}) into Maestro's local folder."
-                    : $"Installs {info.Npx!.Package} into Maestro's local folder.";
+        var needsNode = info.Cmd == null && !HasNode();
+        var adapter = info.Featured?.NativeCli?.Any(c => FindOnPath(c) != null) == true;
         return new JsonObject
         {
-            ["agent"] = info.Id,
-            ["agentName"] = info.Name,
             ["needsInstall"] = new JsonObject
             {
-                ["message"] = message,
-                ["detail"] = detail,
-                ["buttonLabel"] = hasNativeCli ? "Install adapter" : $"Install {info.Name}",
-                ["available"] = hasNode,
-                ["needsNode"] = !hasNode,
+                ["message"] = adapter ? $"{info.Name}'s ACP adapter isn't installed yet." : $"{info.Name} isn't installed yet.",
+                ["detail"] = needsNode ? $"{info.Name} needs Node.js to install. Install Node.js first, then try again."
+                    : adapter ? $"{info.Name} is installed on this PC. Install its ACP adapter into Maestro's local folder so Maestro can connect to it."
+                    : $"Installs {info.Name} {info.Version} into Maestro's local folder.",
+                ["buttonLabel"] = adapter ? "Install adapter" : $"Install {info.Name}",
+                ["needsNode"] = needsNode,
             },
         };
     }
@@ -1198,7 +758,7 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
             ["name"] = m.Str("name"),
             ["description"] = m.Str("description"),
         })]);
-        if (agent?.LoginArgs != null && !authMethods.OfType<JsonObject>().Any(m => m.Str("type") == "terminal"))
+        if (agent?.Featured?.LoginArgs != null && !authMethods.OfType<JsonObject>().Any(m => m.Str("type") == "terminal"))
         {
             methods.Add(new JsonObject
             {
@@ -1209,8 +769,6 @@ sealed partial class AgentChat(Action<JsonNode> post) : IDisposable
         }
         return new JsonObject
         {
-            ["agent"] = agent?.Id,
-            ["agentName"] = agent?.Name,
             ["signIn"] = new JsonObject
             {
                 ["message"] = $"{agent?.Name} needs you to sign in. {agent?.SignIn}",

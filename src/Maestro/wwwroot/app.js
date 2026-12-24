@@ -2306,7 +2306,6 @@ async function openSettings() {
   $('#exePathInput').placeholder = state.status?.spotify?.exe || 'Auto-detect (%APPDATA%\\Spotify\\Spotify.exe)';
   $('#normalizeToggle').checked = P.normalize;
   checkUpdate();
-  const saveAccess = await setupSettingsAccess();
   const dlg = $('#settingsDialog');
   dlg.returnValue = '';
   dlg.showModal();
@@ -2317,7 +2316,6 @@ async function openSettings() {
     for (const el of form.querySelectorAll('input[type=checkbox][name]')) body[el.name] = el.checked;
     try {
       await api('/api/settings', { method: 'PUT', body });
-      await saveAccess?.();
       toast('Settings saved');
       refreshStatus();
       // Re-run a failed Spotify search (e.g. after fixing the exe path).
