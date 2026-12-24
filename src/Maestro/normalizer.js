@@ -329,7 +329,4 @@
     });
     window.parent.postMessage({ maestroNormalizer: 'ready' }, 'https://maestro.app');
   }
-
-  // For checking on it from DevTools.
-  window.__maestroNormalizer = () => ({ enabled, volume, gainDb, prior, scannedLufs, blocks: blocks.length, lufs: blocks.length ? integratedLufs() : null });
 })();

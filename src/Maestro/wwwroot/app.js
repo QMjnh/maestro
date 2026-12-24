@@ -53,7 +53,7 @@ function looksLikeUrl(s) {
   );
 }
 
-// Same loose comparison the server uses to tell whether Spotify is on "our" track.
+// A loose comparison, to tell whether Spotify is on "our" track.
 function normTitle(s) {
   return String(s || '')
     .toLowerCase()
@@ -189,11 +189,11 @@ function saver(key) {
   };
 }
 
-// The queue and listening history, from Store.cs (saved.js). Older versions kept them in localStorage ('duet.state'
-// is from before the app was renamed); boot() copies them over.
+// The queue and listening history, from Store.cs (saved.js). Older versions kept them in localStorage; boot() copies
+// them over.
 const savedData = window.maestroSaved || {};
 const legacy = {
-  player: savedData.player == null ? (fromStorage('maestro.state') ?? fromStorage('duet.state')) : null,
+  player: savedData.player == null ? fromStorage('maestro.state') : null,
   listens: savedData.listens == null ? fromStorage('maestro.listens') : null,
 };
 const saved = savedData.player ?? legacy.player ?? {};
@@ -276,7 +276,7 @@ const toEntry = (item, auto = false) => ({
 // YouTube engine
 // ===========================================================================
 
-const YT_STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+const YT_STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2 };
 let yt = null;
 let ytReady = null;
 
@@ -371,7 +371,7 @@ async function recoverYouTube(item, code, token) {
     return ytLoad(copy, autoplay);
   }
   ytFallback.delete(item.id);
-  if (EMBED_BLOCKED.includes(rec.code) && window.chrome?.webview) {
+  if (EMBED_BLOCKED.includes(rec.code)) {
     ytFallback.set(item.id, { page: true });
     if (autoplay) ytPage.load(item, token);
     else P.loading = false;
@@ -1356,25 +1356,17 @@ function renderPlayer() {
       ? '<div class="list-label">Finding recommendations…</div>'
       : '';
 
-  if (window.chrome?.webview) {
-    window.chrome.webview.postMessage({
-      media: item
-        ? {
-            status: P.playing || P.loading ? 'playing' : 'paused',
-            title: item.title || '',
-            artist: item.artist || '',
-            art: item.art || '',
-            hasQueue: P.queue.length > 0,
-          }
-        : { status: 'closed', hasQueue: false },
-    });
-  } else if (item && 'mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: item.title,
-      artist: item.artist,
-      artwork: item.art ? [{ src: item.art, sizes: '512x512' }] : [],
-    });
-  }
+  window.chrome.webview.postMessage({
+    media: item
+      ? {
+          status: P.playing || P.loading ? 'playing' : 'paused',
+          title: item.title || '',
+          artist: item.artist || '',
+          art: item.art || '',
+          hasQueue: P.queue.length > 0,
+        }
+      : { status: 'closed', hasQueue: false },
+  });
   document.title = item && P.playing ? `${item.title} · ${item.artist} — Maestro` : 'Maestro';
   renderProgress();
   renderVolume();
@@ -1424,7 +1416,6 @@ function renderSidebar() {
 function spotifyStatusText() {
   const s = state.status?.spotify;
   if (!s) return ['', 'Spotify: checking…'];
-  if (!s.supported) return ['warn', 'Spotify control needs Windows'];
   if (s.connected) return ['ok', 'Spotify connected'];
   if (s.needsLogin) return ['warn clickable', 'Log in to Spotify'];
   if (s.needsRestart) return ['warn clickable', 'Spotify needs a restart — fix'];
@@ -2650,14 +2641,6 @@ function wire() {
     }
   });
 
-  // Fallback hardware media keys when running outside Maestro's WebView2 shell.
-  if (!window.chrome?.webview && 'mediaSession' in navigator) {
-    navigator.mediaSession.setActionHandler('play', () => !P.playing && !P.loading && togglePlay());
-    navigator.mediaSession.setActionHandler('pause', () => (P.playing || P.loading) && pausePlayback());
-    navigator.mediaSession.setActionHandler('nexttrack', () => next());
-    navigator.mediaSession.setActionHandler('previoustrack', prev);
-  }
-
   setupDragAndDrop();
 }
 
@@ -2692,14 +2675,6 @@ function boot() {
 
   // Restore the last track (cued, not playing).
   if (current()?.source === 'youtube' || current()?.source === 'soundcloud') playIndex(P.index, { autoplay: false });
-
-  // Deep link: /?q=some+song
-  const q = new URLSearchParams(location.search).get('q');
-  if (q) {
-    go({ name: 'search' });
-    $('#q').value = q;
-    runSearch(q);
-  }
 }
 
 boot();

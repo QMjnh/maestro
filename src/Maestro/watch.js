@@ -13,15 +13,10 @@
   // Ads are taken out of the video's data before YouTube's player reads it, so none are scheduled. The data arrives
   // either as ytInitialPlayerResponse, set by the page as it loads, or as JSON fetched later.
   const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
-  let adsRemoved = 0;
   const stripAds = (data) => {
     for (const o of [data, data?.playerResponse]) {
       if (!o || typeof o !== 'object') continue;
-      for (const k of AD_KEYS) {
-        if (!(k in o)) continue;
-        delete o[k];
-        adsRemoved++;
-      }
+      for (const k of AD_KEYS) delete o[k];
     }
     return data;
   };
@@ -134,7 +129,4 @@
   }, 250);
 
   post({ id, hello: true });
-
-  // For checking on it from DevTools.
-  window.__maestroWatch = () => ({ adsRemoved, inAd, volume });
 })();

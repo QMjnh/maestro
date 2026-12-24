@@ -796,7 +796,7 @@ async function openMoreAgentsDialog() {
   search.oninput = paint;
   list.onclick = (e) => {
     const b = e.target.closest('button[data-agent-id]');
-    if (!b || b.disabled) return;
+    if (!b) return;
     dlg.close();
     chatSwitchAgent(b.dataset.agentId);
   };
