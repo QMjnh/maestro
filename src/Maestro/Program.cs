@@ -12,9 +12,8 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        // For AI agents (Agent.cs): these talk to the running Maestro, opening it if needed, and never show a window.
+        // For AI agents (Agent.cs): this talks to the running Maestro, opening it if needed, and never shows a window.
         if (args is ["mcp", ..]) return Agent.ServeMcp().GetAwaiter().GetResult();
-        if (args is ["agent", .. var rest]) return Agent.RunCommand(rest).GetAwaiter().GetResult();
 
         Updater.WaitForPrevious(args);
         // One Maestro at a time: a second launch just brings the first window forward.

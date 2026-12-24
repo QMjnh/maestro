@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Maestro;
 
-/// <summary>YouTube links, search and playlists. Works without an API key by reading YouTube's own pages.</summary>
+/// <summary>YouTube links, search and playlists, read from YouTube's own pages.</summary>
 static partial class YouTube
 {
     static readonly Dictionary<string, string> ConsentCookie = new() { ["Cookie"] = "SOCS=CAI; CONSENT=YES+1" }; // skip the EU consent wall
@@ -16,9 +16,6 @@ static partial class YouTube
 
     [GeneratedRegex(@"^[\w-]{11}$")]
     private static partial Regex VideoId();
-
-    [GeneratedRegex(@"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")]
-    private static partial Regex IsoDuration();
 
     // The embed page's verdict, inside a JSON string: \"previewPlayabilityStatus\":{\"status\":\"OK\",\"playableInEmbed\":true
     [GeneratedRegex(@"previewPlayabilityStatus\\?"":\{\\?""status\\?"":\\?""OK\\?"",\\?""playableInEmbed\\?"":true")]
@@ -52,9 +49,7 @@ static partial class YouTube
 
     // ---- search ---------------------------------------------------------------
 
-    public static Task<List<Track>> Search(string q, string apiKey) => apiKey.Length > 0 ? SearchApi(q, apiKey) : SearchScrape(q);
-
-    static async Task<List<Track>> SearchScrape(string q)
+    public static async Task<List<Track>> Search(string q)
     {
         var html = await Net.GetText("https://www.youtube.com/results?sp=EgIQAQ%253D%253D&search_query=" + Uri.EscapeDataString(q), ConsentCookie);
         var data = Net.ExtractJson(html, InitialData()) ?? throw new UpstreamException("Could not read YouTube search results (page format changed?)");
@@ -68,36 +63,6 @@ static partial class YouTube
                 return new Track("youtube", id, title, v.Str("ownerText.runs.0.text") ?? "", Thumb(id), Net.ClockToMs(v.Str("lengthText.simpleText")));
             })
             .ToList();
-    }
-
-    static long? IsoToMs(string? iso)
-    {
-        var m = IsoDuration().Match(iso ?? "");
-        if (!m.Success) return null;
-        int G(int i) => m.Groups[i].Success ? int.Parse(m.Groups[i].Value) : 0;
-        return (G(1) * 3600L + G(2) * 60 + G(3)) * 1000;
-    }
-
-    static async Task<List<Track>> VideosApi(List<string> ids, string apiKey)
-    {
-        var tracks = new List<Track>();
-        foreach (var chunk in ids.Chunk(50))
-        {
-            var data = await Net.GetJson($"https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id={string.Join(',', chunk)}&key={Uri.EscapeDataString(apiKey)}");
-            foreach (var v in data["items"] as JsonArray ?? [])
-            {
-                var id = v.Str("id")!;
-                tracks.Add(new Track("youtube", id, v.Str("snippet.title") ?? "", Clean(v.Str("snippet.channelTitle") ?? ""), Thumb(id), IsoToMs(v.Str("contentDetails.duration"))));
-            }
-        }
-        return tracks;
-    }
-
-    static async Task<List<Track>> SearchApi(string q, string apiKey)
-    {
-        var data = await Net.GetJson($"https://www.googleapis.com/youtube/v3/search?part=id&type=video&maxResults=25&q={Uri.EscapeDataString(q)}&key={Uri.EscapeDataString(apiKey)}");
-        var ids = (data["items"] as JsonArray ?? []).Select(i => i.Str("id.videoId")).OfType<string>().ToList();
-        return await VideosApi(ids, apiKey);
     }
 
     /// <summary>Playlists matching a search. YouTube's auto-generated Mixes ("RD...") are left out because they can't be imported.</summary>
@@ -124,7 +89,7 @@ static partial class YouTube
 
     const string TopSongsChart = "PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i"; // YouTube Music's "Top 100 Songs Global"
 
-    public static async Task<List<Track>> Chart(string apiKey) => (await Playlist(TopSongsChart, apiKey)).Items.Take(30).ToList();
+    public static async Task<List<Track>> Chart() => (await Playlist(TopSongsChart)).Items.Take(30).ToList();
 
     /// <summary>The YouTube "Mix" for a video (what YouTube autoplays after it), without the video itself.</summary>
     public static async Task<List<Track>> Mix(string id)
@@ -154,9 +119,9 @@ static partial class YouTube
     /// embedding (or that were taken down). "Same recording" means the same length to within 3 s, so covers and live
     /// versions that turn up in the search are left out; with no length to compare against, nothing is offered.
     /// </summary>
-    public static async Task<List<Track>> EmbeddableCopies(string id, string title, string artist, long? durationMs, string apiKey)
+    public static async Task<List<Track>> EmbeddableCopies(string id, string title, string artist, long? durationMs)
     {
-        var results = await Search($"{title} {artist}".Trim(), apiKey);
+        var results = await Search($"{title} {artist}".Trim());
         if ((durationMs ?? results.FirstOrDefault(t => t.Id == id)?.Duration) is not { } want) return [];
         var candidates = results.Where(t => t.Id != id && t.Duration is { } d && Math.Abs(d - want) <= 3000).Take(5).ToList();
         var ok = await Task.WhenAll(candidates.Select(t => Embeddable(t.Id)));
@@ -178,9 +143,8 @@ static partial class YouTube
 
     // ---- link resolution ------------------------------------------------------
 
-    public static async Task<Track> Video(string id, string apiKey)
+    public static async Task<Track> Video(string id)
     {
-        if (apiKey.Length > 0 && (await VideosApi([id], apiKey)).FirstOrDefault() is { } v) return v;
         try
         {
             var o = await Net.GetJson("https://www.youtube.com/oembed?format=json&url=" + Uri.EscapeDataString("https://www.youtube.com/watch?v=" + id));
@@ -193,9 +157,8 @@ static partial class YouTube
         }
     }
 
-    public static async Task<(string Title, List<Track> Items)> Playlist(string id, string apiKey)
+    public static async Task<(string Title, List<Track> Items)> Playlist(string id)
     {
-        if (apiKey.Length > 0) return await PlaylistApi(id, apiKey);
         var html = await Net.GetText("https://www.youtube.com/playlist?list=" + Uri.EscapeDataString(id), ConsentCookie);
         var data = Net.ExtractJson(html, InitialData()) ?? throw new UpstreamException("Could not read that YouTube playlist (is it private?)");
         var title = data.Str("metadata.playlistMetadataRenderer.title") ?? "YouTube playlist";
@@ -220,20 +183,5 @@ static partial class YouTube
                 Thumb(vid), Net.ClockToMs(badge.Str("text"))));
         }
         return (title, items);
-    }
-
-    static async Task<(string, List<Track>)> PlaylistApi(string id, string apiKey)
-    {
-        var key = Uri.EscapeDataString(apiKey);
-        var meta = await Net.GetJson($"https://www.googleapis.com/youtube/v3/playlists?part=snippet&id={Uri.EscapeDataString(id)}&key={key}");
-        var ids = new List<string>();
-        string? page = null;
-        do
-        {
-            var data = await Net.GetJson($"https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId={Uri.EscapeDataString(id)}&key={key}" + (page != null ? "&pageToken=" + page : ""));
-            ids.AddRange((data["items"] as JsonArray ?? []).Select(i => i.Str("contentDetails.videoId")).OfType<string>());
-            page = data.Str("nextPageToken");
-        } while (page != null && ids.Count < 500);
-        return (meta.Str("items.0.snippet.title") ?? "YouTube playlist", await VideosApi(ids, apiKey));
     }
 }

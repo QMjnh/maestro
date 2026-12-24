@@ -84,7 +84,7 @@ sealed partial class Radio(SpotifyApp spotify)
     Task<List<Track>> Like(string source, string title, string artist, Store.Settings settings) => source switch
     {
         "spotify" => SpotifyLike(title, artist, settings),
-        "youtube" => YouTubeLike(title, artist, settings),
+        "youtube" => YouTubeLike(title, artist),
         "soundcloud" => SoundCloudLike(title, artist),
         _ => Task.FromResult<List<Track>>([]),
     };
@@ -92,24 +92,21 @@ sealed partial class Radio(SpotifyApp spotify)
     async Task<List<Track>> SpotifyRadio(string id, Store.Settings settings)
     {
         await spotify.Ensure(settings.SpotifyExePath);
-        var items = await spotify.Call("radio", "spotify:track:" + id);
-        return items.Deserialize<List<Track>>(Store.Json) ?? [];
+        return await ConnectedRadio(id);
     }
 
     /// <summary>YouTube Mix seeded from the YouTube version of a song.</summary>
-    static async Task<List<Track>> YouTubeLike(string title, string artist, Store.Settings settings)
+    static async Task<List<Track>> YouTubeLike(string title, string artist)
     {
-        var match = (await YouTube.Search($"{artist} {title}", settings.YoutubeApiKey)).FirstOrDefault();
+        var match = (await YouTube.Search($"{artist} {title}")).FirstOrDefault();
         return match == null ? [] : await YouTube.Mix(match.Id);
     }
 
     /// <summary>Spotify radio seeded from the Spotify version of a video or SoundCloud track.</summary>
     async Task<List<Track>> SpotifyLike(string title, string artist, Store.Settings settings)
     {
-        var q = Query(title, artist);
         await spotify.Ensure(settings.SpotifyExePath);
-        var hits = (await spotify.Call("search", q, 1)).Deserialize<List<Track>>(Store.Json) ?? [];
-        return hits.Count == 0 ? [] : await SpotifyRadio(hits[0].Id, settings);
+        return await ConnectedSpotifyLike(title, artist);
     }
 
     /// <summary>SoundCloud related tracks seeded from the SoundCloud version of a song.</summary>

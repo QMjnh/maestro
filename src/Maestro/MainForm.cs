@@ -27,7 +27,7 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        chat = new AgentChat(PostChat);
+        chat = new AgentChat(e => Post("chat", e));
         api = new Api(spotify, chat);
         Text = "Maestro";
         using (var icoStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("maestro.ico"))
@@ -52,7 +52,8 @@ sealed class MainForm : Form
         base.OnHandleCreated(e);
         NativeMethods.UseDarkTitleBar(Handle);
         media?.Dispose();
-        media = new MediaControls(Handle, OnMediaButton);
+        try { media = new MediaControls(Handle, OnMediaButton); }
+        catch (Exception) { media = null; } // Windows N comes without media features
         mediaKeys?.Dispose();
         mediaKeys = new MediaKeys(Handle, OnMediaButton, IsOurMediaSession);
     }
@@ -133,21 +134,13 @@ sealed class MainForm : Form
         catch (InvalidOperationException) { } // already closing
     }
 
-    /// <summary>Hardware media key / Windows media overlay button, from any thread.</summary>
-    void OnMediaButton(string action)
-    {
-        var json = new JsonObject { ["mediaCommand"] = action }.ToJsonString();
-        try
-        {
-            if (IsHandleCreated && !IsDisposed) BeginInvoke(() => web.CoreWebView2?.PostWebMessageAsJson(json));
-        }
-        catch (InvalidOperationException) { } // closing
-    }
+    /// <summary>Hardware media key / Windows media overlay button.</summary>
+    void OnMediaButton(string action) => Post("mediaCommand", action);
 
-    /// <summary>An event for the Agent panel, from any thread.</summary>
-    void PostChat(JsonNode e)
+    /// <summary>A message for the page, from any thread.</summary>
+    void Post(string kind, JsonNode value)
     {
-        var json = new JsonObject { ["chat"] = e }.ToJsonString();
+        var json = new JsonObject { [kind] = value }.ToJsonString();
         try
         {
             if (IsHandleCreated && !IsDisposed) BeginInvoke(() => web.CoreWebView2?.PostWebMessageAsJson(json));

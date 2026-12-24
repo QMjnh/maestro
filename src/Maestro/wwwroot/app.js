@@ -1215,6 +1215,14 @@ async function createPlaylist(items = [], suggested = '') {
   return pl;
 }
 
+async function deletePlaylist(pl) {
+  await api('/api/playlists/' + pl.id, { method: 'DELETE' });
+  state.playlists = state.playlists.filter((p) => p.id !== pl.id);
+  if (state.view.name === 'playlist' && state.view.id === pl.id) return go({ name: 'home' });
+  renderSidebar();
+  paintHome();
+}
+
 async function addToPlaylist(pl, items) {
   await savePlaylist({ ...pl, items: [...pl.items, ...items.map(stripEntry)] });
   toast(`Added ${items.length === 1 ? '“' + items[0].title + '”' : items.length + ' tracks'} to ${pl.name}`);
@@ -1472,7 +1480,7 @@ async function refreshStatus() {
 // ===========================================================================
 
 /**
- * ctx: 'results' | 'queue' | 'playlist' | 'favorites' — decides what clicking does.
+ * ctx: 'results' | 'queue' | 'playlist' | 'favorites' | 'collection' — decides what clicking does.
  * index: position in the list being rendered.
  */
 function trackRow(item, { ctx, index, compact = false, actions = true, numbered = false, badge = true }) {
@@ -1506,13 +1514,13 @@ function rowContext(row) {
   if (ctx === 'queue') list = P.queue;
   else if (ctx === 'playlist') list = state.playlists.find((p) => p.id === state.view.id)?.items || [];
   else if (ctx === 'favorites') list = state.favorites || [];
+  else if (ctx === 'collection') list = state.collection?.items || [];
   else if (ctx === 'results') list = resultList(row.dataset.list || row.closest('[data-list]')?.dataset.list);
   return { ctx, index, list, item: list[index] };
 }
 
 function resultList(name) {
   if (name === 'resolved') return state.search.resolved?.items || [];
-  if (name === 'collection') return state.collection?.items || [];
   if (name?.startsWith('home:')) return homeSongs(name.slice(5));
   return state.search.results[name] || [];
 }
@@ -1522,7 +1530,7 @@ function onRowActivate(row, act) {
   if (!item) return;
   if (act === 'play') {
     if (ctx === 'queue') playIndex(index);
-    else if (ctx === 'playlist' || ctx === 'favorites' || list === state.collection?.items) playList(list, index);
+    else if (['playlist', 'favorites', 'collection'].includes(ctx)) playList(list, index);
     else playNow([item]);
   } else if (act === 'queue') {
     addToQueue([item]);
@@ -1720,6 +1728,12 @@ let spotifyHomeBusy = false;
 let spotifyHomeDone = false; // Spotify may still be starting when Maestro opens, so this retries once it connects
 const saveHome = () => localStorage.setItem('maestro.home', JSON.stringify(state.home));
 const resolved = new Map(); // url -> pending or finished /api/resolve, so a card only loads once
+
+/** What a home page card's link holds. */
+function resolveCard({ url }) {
+  if (!resolved.has(url)) resolved.set(url, api('/api/resolve', { method: 'POST', body: { url } }).catch((err) => (resolved.delete(url), Promise.reject(err))));
+  return resolved.get(url);
+}
 
 async function loadHome({ force = false } = {}) {
   const h = state.home;
@@ -1963,11 +1977,7 @@ async function activateCard(el, play) {
   if (!card.items) {
     el.classList.add('busy');
     try {
-      if (!resolved.has(card.url)) {
-        const url = card.url;
-        resolved.set(url, api('/api/resolve', { method: 'POST', body: { url } }).catch((err) => (resolved.delete(url), Promise.reject(err))));
-      }
-      r = await resolved.get(card.url);
+      r = await resolveCard(card);
     } catch (err) {
       el.classList.remove('busy');
       if (seq === cardSeq) toast(err.message, { error: true, ms: 5000 });
@@ -1985,23 +1995,13 @@ async function activateCard(el, play) {
 function renderCollectionView() {
   const c = state.collection;
   if (!c) return go({ name: 'home' });
-  $('#main').innerHTML = `
-    <div class="view-head">
-      <h1>${esc(c.title)}</h1>
-      <div class="sub">${c.items.length} tracks${c.truncated ? ' (first 100)' : ''} · ${totalDuration(c.items)} · ${sourceSummary(c.items)}</div>
-      <div class="actions">
-        <button class="btn primary" id="cPlay">${icon('play', 16)} Play</button>
-        <button class="btn ghost" id="cShuffle">${icon('shuffle', 16)} Shuffle</button>
-        <button class="btn ghost" id="cQueue">Add to queue</button>
-        <button class="btn ghost" id="cSave">Save as playlist</button>
-      </div>
-    </div>
-    <div class="view-body">
-      <ul class="tracks" data-list="collection">${c.items.map((it, i) => trackRow(it, { ctx: 'results', index: i, numbered: true })).join('')}</ul>
-    </div>`;
-  $('#cPlay').onclick = () => playList(c.items, 0);
-  $('#cShuffle').onclick = () => playList(c.items, 0, { shuffle: true });
-  $('#cQueue').onclick = () => (addToQueue(c.items), toast(`Added ${c.items.length} tracks to queue`));
+  renderListPage({
+    ctx: 'collection',
+    items: c.items,
+    heading: `<h1>${esc(c.title)}</h1>`,
+    note: c.truncated ? ' (first 100)' : '',
+    buttons: '<button class="btn ghost" id="cSave">Save as playlist</button>',
+  });
   $('#cSave').onclick = () => createPlaylist(c.items, c.title);
 }
 
@@ -2183,72 +2183,62 @@ function upcomingGroups(after) {
     .join('');
 }
 
-// ---- favorites ----------------------------------------------------------------
+// ---- favorites, playlists, and opened home page cards ---------------------------
 
-function renderFavoritesView() {
-  const items = state.favorites || [];
-  const ready = state.favorites !== null;
+/** One list of songs, with the buttons to play or queue all of it. `empty` shows when there are none. */
+function renderListPage({ ctx, items, heading, note = '', buttons = '', empty = '' }) {
+  const off = items.length ? '' : 'disabled';
   $('#main').innerHTML = `
-    <div class="view-head favorites-head">
-      <div class="favorites-heading">${icon('heartFilled', 32)}<h1>Favorites</h1></div>
-      <div class="sub">${ready ? `${items.length} tracks · ${totalDuration(items)} · ${sourceSummary(items)}` : 'Your favorite songs from every app, together.'}</div>
+    <div class="view-head ${ctx}-head">
+      ${heading}
+      <div class="sub">${items.length} tracks${note} · ${totalDuration(items)} · ${sourceSummary(items)}</div>
       <div class="actions">
-        <button class="btn primary" id="favPlay" ${items.length ? '' : 'disabled'}>${icon('play', 16)} Play</button>
-        <button class="btn ghost" id="favShuffle" ${items.length ? '' : 'disabled'}>${icon('shuffle', 16)} Shuffle</button>
-        <button class="btn ghost" id="favQueue" ${items.length ? '' : 'disabled'}>Add to queue</button>
+        <button class="btn primary" id="listPlay" ${off}>${icon('play', 16)} Play</button>
+        <button class="btn ghost" id="listShuffle" ${off}>${icon('shuffle', 16)} Shuffle</button>
+        <button class="btn ghost" id="listQueue" ${off}>Add to queue</button>
+        ${buttons}
       </div>
     </div>
     <div class="view-body">
-      ${ready
-        ? items.length
-          ? `<ul class="tracks">${items.map((it, i) => trackRow(it, { ctx: 'favorites', index: i, numbered: true })).join('')}</ul>`
-          : '<div class="placeholder"><h2>Keep the songs you love</h2>Tap the heart beside a song to save it here.<br>Your favorites are saved in Maestro on this computer.</div>'
-        : state.favoritesError
-          ? '<div class="placeholder">Could not load favorites.<br><button class="btn ghost" id="favRetry">Try again</button></div>'
-          : '<div class="placeholder">Loading favorites…</div>'}
+      ${items.length
+        ? `<ul class="tracks${ctx === 'playlist' ? ' sortable' : ''}">${items.map((it, index) => trackRow(it, { ctx, index, numbered: true })).join('')}</ul>`
+        : `<div class="placeholder">${empty}</div>`}
     </div>`;
-  $('#favPlay').onclick = () => playList(items, 0);
-  $('#favShuffle').onclick = () => playList(items, 0, { shuffle: true });
-  $('#favQueue').onclick = () => (addToQueue(items), toast(`Added ${items.length} tracks to queue`));
-  if ($('#favRetry')) $('#favRetry').onclick = loadFavorites;
+  $('#listPlay').onclick = () => playList(items, 0);
+  $('#listShuffle').onclick = () => playList(items, 0, { shuffle: true });
+  $('#listQueue').onclick = () => (addToQueue(items), toast(`Added ${items.length} tracks to queue`));
 }
 
-// ---- playlist -----------------------------------------------------------------
+function renderFavoritesView() {
+  renderListPage({
+    ctx: 'favorites',
+    items: state.favorites || [],
+    heading: `<div class="favorites-heading">${icon('heartFilled', 32)}<h1>Favorites</h1></div>`,
+    empty: state.favorites
+      ? '<h2>Keep the songs you love</h2>Tap the heart beside a song to save it here.<br>Your favorites are saved in Maestro on this computer.'
+      : state.favoritesError
+        ? 'Could not load favorites.<br><button class="btn ghost" id="favRetry">Try again</button>'
+        : 'Loading favorites…',
+  });
+  if ($('#favRetry')) $('#favRetry').onclick = loadFavorites;
+}
 
 function renderPlaylistView() {
   const pl = state.playlists.find((p) => p.id === state.view.id);
   if (!pl) return go({ name: 'home' });
-  $('#main').innerHTML = `
-    <div class="view-head">
-      <h1>${esc(pl.name)}</h1>
-      <div class="sub">${pl.items.length} tracks · ${totalDuration(pl.items)} · ${sourceSummary(pl.items)}</div>
-      <div class="actions">
-        <button class="btn primary" id="plPlay" ${pl.items.length ? '' : 'disabled'}>${icon('play', 16)} Play</button>
-        <button class="btn ghost" id="plShuffle" ${pl.items.length ? '' : 'disabled'}>${icon('shuffle', 16)} Shuffle</button>
-        <button class="btn ghost" id="plQueue" ${pl.items.length ? '' : 'disabled'}>Add to queue</button>
-        <button class="btn ghost" id="plRename">Rename</button>
-        <button class="btn ghost danger" id="plDelete">Delete</button>
-      </div>
-    </div>
-    <div class="view-body">
-      ${
-        pl.items.length
-          ? `<ul class="tracks sortable">${pl.items.map((it, i) => trackRow(it, { ctx: 'playlist', index: i, numbered: true })).join('')}</ul>`
-          : '<div class="placeholder">This playlist is empty.<br>Use the ⋯ menu on any track, or drag tracks onto the playlist name.</div>'
-      }
-    </div>`;
-  $('#plPlay').onclick = () => playList(pl.items, 0);
-  $('#plShuffle').onclick = () => playList(pl.items, 0, { shuffle: true });
-  $('#plQueue').onclick = () => (addToQueue(pl.items), toast(`Added ${pl.items.length} tracks to queue`));
+  renderListPage({
+    ctx: 'playlist',
+    items: pl.items,
+    heading: `<h1>${esc(pl.name)}</h1>`,
+    buttons: '<button class="btn ghost" id="plRename">Rename</button><button class="btn ghost danger" id="plDelete">Delete</button>',
+    empty: 'This playlist is empty.<br>Use the ⋯ menu on any track, or drag tracks onto the playlist name.',
+  });
   $('#plRename').onclick = async () => {
     const name = await ask('Rename playlist', pl.name);
     if (name) savePlaylist({ ...pl, name });
   };
   $('#plDelete').onclick = async () => {
-    if (!(await confirmDialog('Delete playlist?', `“${pl.name}” will be removed. The songs stay on Spotify, YouTube, and SoundCloud.`, 'Delete'))) return;
-    await api('/api/playlists/' + pl.id, { method: 'DELETE' });
-    state.playlists = state.playlists.filter((p) => p.id !== pl.id);
-    go({ name: 'home' });
+    if (await confirmDialog('Delete playlist?', `“${pl.name}” will be removed. The songs stay on Spotify, YouTube, and SoundCloud.`, 'Delete')) deletePlaylist(pl);
   };
 }
 

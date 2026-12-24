@@ -3,8 +3,8 @@ using System.Text.Json.Nodes;
 namespace Maestro;
 
 /// <summary>
-/// The tools Maestro offers AI agents, described for MCP's tools/list and `Maestro.exe agent`. Each one is run by the
-/// handler of the same name in wwwroot/agent.js.
+/// The tools Maestro offers AI agents, described for MCP's tools/list. Each one is run by the handler of the same name in
+/// wwwroot/agent.js.
 /// </summary>
 static class AgentTools
 {
@@ -196,7 +196,6 @@ static class AgentTools
                 ("closeSpotifyOnExit", Bool("Close Spotify when Maestro closes, if Maestro started it.")),
                 ("normalizeVolume", Bool("Even out YouTube and SoundCloud loudness to match Spotify.")),
                 ("spotifyExePath", Text("Path to Spotify.exe; empty to auto-detect.")),
-                ("youtubeApiKey", Text("Optional YouTube Data API key; empty to remove.")),
             ]),
         Tool("manage_spotify",
             "Fix or set up the Spotify connection. restart closes the user's Spotify app (stopping anything playing there) " +

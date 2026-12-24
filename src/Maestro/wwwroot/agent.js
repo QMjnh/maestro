@@ -1,6 +1,6 @@
 'use strict';
-/* Maestro for AI agents. Maestro.exe's MCP server and `agent` command (Agent.cs) send tool calls here, and each one runs
-   on the same state and functions as the UI, so an agent's change shows up in the window just like a click would.
+/* Maestro for AI agents. Maestro.exe's MCP server (Agent.cs) sends tool calls here, and each one runs on the same state
+   and functions as the UI, so an agent's change shows up in the window just like a click would.
    The tools and their parameters are described in AgentTools.cs. */
 
 // Every track an agent has been shown, so it can hand back just { source, id } and still get the art and title.
@@ -85,11 +85,7 @@ async function agentCollection(ref) {
     const card = homeCards(s.slice(5, at))[+s.slice(at + 1)] || agentFail(`No home card ${s}. Call get_home for current refs.`);
     if (card.own) return agentCollection(card.own);
     if (card.items) return { title: card.title, items: card.items };
-    if (!resolved.has(card.url)) {
-      const url = card.url;
-      resolved.set(url, api('/api/resolve', { method: 'POST', body: { url } }).catch((err) => (resolved.delete(url), Promise.reject(err))));
-    }
-    return { title: card.title, items: (await resolved.get(card.url)).items };
+    return { title: card.title, items: (await resolveCard(card)).items };
   }
   const pl = await agentPlaylist(s);
   return { title: pl.name, items: pl.items, playlist: pl };
@@ -377,13 +373,7 @@ const agentTools = {
 
   async delete_playlist({ playlist }) {
     const pl = await agentPlaylist(playlist);
-    await api('/api/playlists/' + pl.id, { method: 'DELETE' });
-    state.playlists = state.playlists.filter((p) => p.id !== pl.id);
-    if (state.view.name === 'playlist' && state.view.id === pl.id) go({ name: 'home' });
-    else {
-      renderSidebar();
-      paintHome();
-    }
+    await deletePlaylist(pl);
     toast(`Deleted “${pl.name}”`);
     return { deleted: pl.name };
   },
@@ -403,14 +393,13 @@ const agentTools = {
 
   async get_settings() {
     await refreshStatus();
-    const { youtubeApiKey, ...s } = await api('/api/settings');
-    return { ...s, youtubeApiKeySet: !!youtubeApiKey, normalizeVolume: P.normalize, spotify: spotifyStatusText()[1], spotifyAutostart: !!state.status?.spotify?.autostart?.enabled };
+    return { ...(await api('/api/settings')), normalizeVolume: P.normalize, spotify: spotifyStatusText()[1], spotifyAutostart: !!state.status?.spotify?.autostart?.enabled };
   },
 
   async update_settings(a) {
     const body = {};
     for (const k of ['hideSpotify', 'closeSpotifyOnExit']) if (a[k] !== undefined) body[k] = !!a[k];
-    for (const k of ['spotifyExePath', 'youtubeApiKey']) if (a[k] !== undefined) body[k] = String(a[k]);
+    if (a.spotifyExePath !== undefined) body.spotifyExePath = String(a.spotifyExePath);
     if (a.normalizeVolume !== undefined) agentTools.set_player_options({ normalizeVolume: a.normalizeVolume });
     if (Object.keys(body).length) await api('/api/settings', { method: 'PUT', body });
     return agentTools.get_settings();
