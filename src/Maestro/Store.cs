@@ -14,8 +14,7 @@ record PlaylistCard(string Source, string Id, string Title, string Subtitle, str
 /// <summary>Settings, playlists, and favorites, stored as JSON in %APPDATA%\Maestro.</summary>
 static class Store
 {
-    /// <summary>Only the tests change this, so they never touch the user's own files.</summary>
-    public static string Dir { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Maestro");
+    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Maestro");
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     static readonly Lock Gate = new();
     const string Mask = "••••••••";
