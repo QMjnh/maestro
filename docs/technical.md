@@ -171,6 +171,7 @@ install.ps1             the one-line installer / updater / uninstaller
 docs/                   the website (GitHub Pages) and this guide
 .github/workflows/      release.yml: builds Maestro-win-x64.exe for each v* tag
 tools/make-icon.ps1     regenerates maestro.ico
+tools/song-pairs.js     labelled song pairs for testing song deduplication (see DEV_PLAN.md)
 ```
 
 ## Build from source
