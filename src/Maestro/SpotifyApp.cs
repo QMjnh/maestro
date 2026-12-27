@@ -38,7 +38,7 @@ sealed class SpotifyApp : IDisposable
     readonly SemaphoreSlim playLock = new(1, 1);
     readonly SemaphoreSlim mediaOverlayLock = new(1, 1);
     Connection? conn;
-    readonly System.Threading.Timer hideTimer;
+    readonly NativeMethods.WinEventProc onWindowShown; // Windows calls it for as long as Maestro runs
     // Spotify processes Maestro launched. A Spotify you start yourself is never hidden or closed.
     volatile HashSet<uint> ourPids = [];
     // Hiding only covers the launch (Spotify pops its window up while starting). After that the
@@ -49,15 +49,13 @@ sealed class SpotifyApp : IDisposable
     volatile bool exiting;
     int playbackSeq; // bumps on play/pause/resume/seek so stale async starts abort instead of racing
 
-    HashSet<uint>? knownRoots; // null until the first look
-
     /// <summary>You opened Spotify's window yourself, so it's yours: Maestro hands its media keys back.</summary>
     public bool UserOwnsSpotify => userTookSpotify;
 
     public SpotifyApp()
     {
-        // A second Spotify launch only lives ~200 ms (it hands off to the running one and exits).
-        hideTimer = new System.Threading.Timer(_ => WatchWindow(), null, 100, 100);
+        onWindowShown = (_, _, hwnd, obj, _, _, _) => { if (obj == 0) WindowShown(hwnd); };
+        NativeMethods.SetWinEventHook(NativeMethods.EVENT_OBJECT_SHOW, NativeMethods.EVENT_OBJECT_SHOW, 0, onWindowShown, 0, 0, 0);
     }
 
     bool StartedByUs(HashSet<uint> pids) => pids.Overlaps(ourPids);
@@ -203,9 +201,10 @@ sealed class SpotifyApp : IDisposable
         Process.Start(new ProcessStartInfo(exe, LaunchArgs) { UseShellExecute = true })?.Dispose();
         var deadline = DateTime.UtcNow.AddSeconds(30);
         hideUntil = deadline;
+        userTookSpotify = false;
+        _ = Task.Run(HideWhileStarting);
         while (DateTime.UtcNow < deadline)
         {
-            HideWindowIfWanted();
             ourPids = Pids();
             var targets = await Targets();
             if (targets != null && MainPage(targets) != null)
@@ -280,7 +279,6 @@ sealed class SpotifyApp : IDisposable
     public async Task Restart(string exePath)
     {
         conn?.Ws.Abort();
-        userTookSpotify = false;
         KillAll();
         for (int i = 0; i < 40 && IsRunning(); i++) await Task.Delay(250);
         await startLock.WaitAsync();
@@ -348,7 +346,6 @@ sealed class SpotifyApp : IDisposable
     public void OnAppExit()
     {
         exiting = true;
-        hideTimer.Change(Timeout.Infinite, Timeout.Infinite);
         var pids = Pids();
         var startedByUs = StartedByUs(pids);
         var inUse = startedByUs && NativeMethods.MainWindowsOf(pids, onlyVisible: true).Count > 0;
@@ -377,44 +374,28 @@ sealed class SpotifyApp : IDisposable
     static HashSet<uint> Pids() => Processes().Select(p => { using (p) return (uint)p.Id; }).ToHashSet();
 
     /// <summary>
-    /// Opening Spotify (Start menu, taskbar, ...) while it runs hidden only asks the hidden window
-    /// to come forward, which it can't. So watch for that launch, show the window, and from then
-    /// on Spotify is yours: Maestro won't hide it or close it.
+    /// Windows says a window appeared. If it's Spotify's after Maestro hid it, you opened Spotify (Start menu, taskbar,
+    /// ...), so from then on it's yours: Maestro won't hide it or close it.
     /// </summary>
-    void WatchWindow()
+    void WindowShown(IntPtr hwnd)
     {
-        if (Interlocked.Exchange(ref watching, 1) == 1) return;
-        try { WatchWindowCore(); }
-        finally { watching = 0; }
-    }
-
-    int watching;
-
-    void WatchWindowCore()
-    {
-        var roots = NativeMethods.RootProcesses("Spotify.exe");
-        var launched = knownRoots != null && roots.Except(knownRoots).Any();
-        knownRoots = roots;
-        if (DateTime.UtcNow <= hideUntil)
-        {
-            HideWindowIfWanted(); // our own launch
-            return;
-        }
-        if (!launched) return;
-        var pids = Pids();
-        var hidden = NativeMethods.MainWindowsOf(pids, onlyVisible: false).Count > NativeMethods.MainWindowsOf(pids, onlyVisible: true).Count;
-        if (!hidden) return;
+        if (showingForLogin || DateTime.UtcNow <= hideUntil || !Store.GetSettings().HideSpotify) return;
+        if (!NativeMethods.IsMainWindow(hwnd, out var pid) || !ourPids.Contains(pid)) return;
         ourPids = [];
         userTookSpotify = true;
-        RevealWindows();
         _ = Task.Run(() => RestoreMediaControls());
+    }
+
+    async Task HideWhileStarting()
+    {
+        for (; DateTime.UtcNow <= hideUntil; await Task.Delay(100)) HideWindowIfWanted();
     }
 
     void HideWindowIfWanted()
     {
         try
         {
-            if (DateTime.UtcNow > hideUntil || showingForLogin || !Store.GetSettings().HideSpotify) return;
+            if (exiting || DateTime.UtcNow > hideUntil || showingForLogin || !Store.GetSettings().HideSpotify) return;
             var pids = Pids();
             if (pids.Count == 0) return;
             foreach (var hwnd in NativeMethods.MainWindowsOf(pids, onlyVisible: true)) NativeMethods.ShowWindow(hwnd, NativeMethods.SW_HIDE);
@@ -579,7 +560,6 @@ sealed class SpotifyApp : IDisposable
 
     public void Dispose()
     {
-        hideTimer.Dispose();
         conn?.Ws.Dispose();
     }
 }
