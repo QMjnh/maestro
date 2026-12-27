@@ -426,7 +426,6 @@ const ytPageControls = {
     ytPage.time = seconds;
     ytPage.send({ cmd: 'seek', seconds });
   },
-  stopVideo: () => ytPage.stop(),
   getCurrentTime: () => ytPage.time,
   getDuration: () => ytPage.duration,
 };
@@ -616,7 +615,6 @@ async function spotifyPoll(token) {
 let sc = null;
 let scApi = null;
 let scReady = null;
-let scBound = false;
 
 function loadSoundCloud() {
   scApi = new Promise((resolve, reject) => {
@@ -643,8 +641,6 @@ function widgetUrl(id, autoplay) {
 }
 
 function bindSoundCloudEvents() {
-  if (scBound) return;
-  scBound = true;
   sc.bind(SC.Widget.Events.PLAY, () => {
     if (P.engine !== 'soundcloud' || !P.loaded) {
       sc.pause();
@@ -829,9 +825,10 @@ async function next({ auto = false } = {}) {
   if (P.index < P.queue.length - 1) return playIndex(P.index + 1);
   if (P.repeat === 'all') return playIndex(0);
   if (autoplayOn()) {
-    const at = P.index;
+    const token = P.token;
     await topUpAutoplay();
-    if (P.index === at && P.index < P.queue.length - 1) return playIndex(P.index + 1);
+    if (token !== P.token) return; // something else was played meanwhile
+    if (P.index < P.queue.length - 1) return playIndex(P.index + 1);
   }
   if (!auto) return playIndex(0);
   // End of queue.
@@ -1063,10 +1060,10 @@ function toggleShuffle() {
     const before = P.queue.slice(0, P.index + 1);
     P.queue = [...before, ...shuffled(P.queue.slice(P.index + 1))];
   } else if (P.unshuffled) {
-    const live = new Set(P.queue.map((e) => e.qid));
-    const restored = P.unshuffled.filter((e) => live.has(e.qid));
-    const seen = new Set(restored.map((e) => e.qid));
-    P.queue = [...restored, ...P.queue.filter((e) => !seen.has(e.qid))];
+    // Match by qid: after a restart, unshuffled holds copies of the queue's entries.
+    const live = new Map(P.queue.map((e) => [e.qid, e]));
+    const restored = P.unshuffled.map((e) => live.get(e.qid)).filter(Boolean);
+    P.queue = [...new Set([...restored, ...P.queue])];
     P.unshuffled = null;
   }
   P.index = cur ? P.queue.indexOf(cur) : -1;
@@ -1223,9 +1220,18 @@ async function deletePlaylist(pl) {
   paintHome();
 }
 
+let playlistAdds = Promise.resolve();
+
 async function addToPlaylist(pl, items) {
-  await savePlaylist({ ...pl, items: [...pl.items, ...items.map(stripEntry)] });
+  // One at a time and onto the latest list, so an agent adding several songs at once keeps them all.
+  const add = playlistAdds.then(() => {
+    const latest = state.playlists.find((p) => p.id === pl.id) || pl;
+    return savePlaylist({ ...latest, items: [...latest.items, ...items.map(stripEntry)] });
+  });
+  playlistAdds = add.catch(() => {});
+  const savedPl = await add;
   toast(`Added ${items.length === 1 ? '“' + items[0].title + '”' : items.length + ' tracks'} to ${pl.name}`);
+  return savedPl;
 }
 
 function stripEntry({ qid, auto, ...rest }) {
@@ -1359,7 +1365,7 @@ function renderPlayer() {
   syncFavoriteButtons();
   const upcoming = P.queue.slice(P.index + 1, P.index + 4);
   $('#npNext').innerHTML = upcoming.length
-    ? `<div class="list-label">${upcoming[0].auto ? 'Next up · Autoplay' : 'Next up'}</div><ul class="tracks">${upcoming.map((e, k) => trackRow(e, { ctx: 'queue', index: P.index + 1 + k, compact: true, actions: false, badge: false })).join('')}</ul>`
+    ? `<div class="list-label">${upcoming[0].auto ? 'Next up · Autoplay' : 'Next up'}</div><ul class="tracks">${upcoming.map((e, k) => trackRow(e, { ctx: 'queue', index: P.index + 1 + k, actions: false, badge: false })).join('')}</ul>`
     : radio.busy
       ? '<div class="list-label">Finding recommendations…</div>'
       : '';
@@ -1483,13 +1489,13 @@ async function refreshStatus() {
  * ctx: 'results' | 'queue' | 'playlist' | 'favorites' | 'collection' — decides what clicking does.
  * index: position in the list being rendered.
  */
-function trackRow(item, { ctx, index, compact = false, actions = true, numbered = false, badge = true }) {
+function trackRow(item, { ctx, index, actions = true, numbered = false, badge = true }) {
   const cur = current();
   const isCurrent = ctx === 'queue' ? index === P.index : cur && cur.source === item.source && cur.id === item.id;
   const remove = ctx === 'queue' || ctx === 'playlist';
-  return `<li class="track ${item.source}${isCurrent ? ' current' : ''}${compact || !numbered ? ' compact' : ''}"
+  return `<li class="track ${item.source}${isCurrent ? ' current' : ''}${numbered ? '' : ' compact'}"
       data-ctx="${ctx}" data-index="${index}" draggable="true" tabindex="-1">
-    ${numbered && !compact ? `<span class="num">${index + 1}</span>` : ''}
+    ${numbered ? `<span class="num">${index + 1}</span>` : ''}
     <img class="art" src="${esc(item.art)}" alt="" loading="lazy" />
     <div class="meta"><div class="t-title" title="${esc(item.title)}">${esc(item.title)}</div><div class="t-artist">${esc(item.artist)}</div></div>
     ${badge ? sourceBadge(item.source) : '<span></span>'}
@@ -1973,6 +1979,7 @@ async function activateCard(el, play) {
   if (!card) return;
   if (card.own && !play) return go({ name: 'playlist', id: card.own });
   const seq = ++cardSeq;
+  const { view } = state;
   let r = { title: card.title, items: card.items };
   if (!card.items) {
     el.classList.add('busy');
@@ -1984,7 +1991,7 @@ async function activateCard(el, play) {
       return;
     }
     el.classList.remove('busy');
-    if (seq !== cardSeq) return;
+    if (seq !== cardSeq || (!play && state.view !== view)) return; // opened another card, or left the page
   }
   if (!r.items.length) return toast('No playable tracks found in that playlist.', { error: true });
   if (play) return playList(r.items, 0);

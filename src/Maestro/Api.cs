@@ -107,7 +107,8 @@ sealed class Api(SpotifyApp spotify, AgentChat chat)
             // Turn a pasted link into playable items.
             case ("POST", "/api/resolve"):
             {
-                var url = Body().Str("url") ?? "";
+                var url = (Body().Str("url") ?? "").Trim();
+                if (!Uri.TryCreate(url, UriKind.Absolute, out _)) url = "https://" + url; // pasted without it
                 if (SpotifyLinks.ParseUrl(url) is { } sp)
                 {
                     try

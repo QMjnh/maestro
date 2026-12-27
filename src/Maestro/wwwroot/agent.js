@@ -339,8 +339,8 @@ const agentTools = {
     if (String(a.playlist ?? '').trim().toLowerCase() === 'favorites') return agentTools.set_favorite({ ...a, favorite: true });
     const pl = await agentPlaylist(a.playlist);
     const { items } = await agentPick(a);
-    await addToPlaylist(pl, items);
-    return { id: pl.id, name: pl.name, added: items.length, trackCount: pl.items.length + items.length };
+    const saved = await addToPlaylist(pl, items);
+    return { id: saved.id, name: saved.name, added: items.length, trackCount: saved.items.length };
   },
 
   async remove_from_playlist({ playlist, positions }) {

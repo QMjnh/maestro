@@ -30,7 +30,7 @@ sealed class SpotifyApp : IDisposable
     // Keep the hidden page responsive (Chromium otherwise throttles background pages).
     static readonly string LaunchArgs = $"{Flag} --minimized --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
-    static readonly string Boot = LoadInjectScript();
+    static readonly string Boot = Program.Resource("inject.js");
     static readonly HttpClient Local = new() { Timeout = TimeSpan.FromMilliseconds(1500) };
 
     readonly SemaphoreSlim connectLock = new(1, 1);
@@ -61,8 +61,6 @@ sealed class SpotifyApp : IDisposable
     }
 
     bool StartedByUs(HashSet<uint> pids) => pids.Overlaps(ourPids);
-
-    static string LoadInjectScript() => Program.Resource("inject.js");
 
     // ---- DevTools connection ------------------------------------------------------
 
