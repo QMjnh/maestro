@@ -24,9 +24,7 @@ static partial class SoundCloud
 
     public static bool IsUrl(string input)
     {
-        var s = input.Trim();
-        if (!Uri.TryCreate(s, UriKind.Absolute, out var url) && !Uri.TryCreate("https://" + s, UriKind.Absolute, out url))
-            return false;
+        if (!Uri.TryCreate(input, UriKind.Absolute, out var url)) return false;
         var host = url.Host.ToLowerInvariant();
         return host == "soundcloud.com" || host.EndsWith(".soundcloud.com");
     }
@@ -57,11 +55,9 @@ static partial class SoundCloud
 
     // ---- link resolution ------------------------------------------------------
 
-    public static async Task<(string Title, List<Track> Items, bool Truncated)> Resolve(string input)
+    public static async Task<(string Title, List<Track> Items, bool Truncated)> Resolve(string url)
     {
-        var s = input.Trim();
-        if (!s.Contains("://", StringComparison.Ordinal)) s = "https://" + s;
-        var data = await Api("resolve?url=" + Uri.EscapeDataString(s));
+        var data = await Api("resolve?url=" + Uri.EscapeDataString(url));
         var kind = data.Str("kind");
         if (kind == "track")
         {

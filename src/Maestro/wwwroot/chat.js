@@ -186,7 +186,7 @@ function openCustomAccessDialog() {
 
 // ---- talking to AgentChat.cs ---------------------------------------------------------------------------------------
 
-function chatConnect({ fresh = false } = {}) {
+function chatConnect() {
   if (chat.connecting) return chat.connecting;
   chat.status = 'connecting';
   chat.message = `Starting ${agentName()}…`;
@@ -196,7 +196,7 @@ function chatConnect({ fresh = false } = {}) {
   const target = chat.agent;
   const attempt = (async () => {
     try {
-      const r = await api('/api/chat/connect', { method: 'POST', body: { agent: target, sessionId: fresh ? null : chat.sessionId } });
+      const r = await api('/api/chat/connect', { method: 'POST', body: { agent: target, sessionId: chat.sessionId } });
       if (chat.agent !== target) return false;
       if (r.needsInstall) {
         chat.status = 'install';

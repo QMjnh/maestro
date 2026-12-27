@@ -54,47 +54,12 @@ static partial class NativeMethods
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct PROCESSENTRY32W
-    {
-        public uint dwSize, cntUsage, th32ProcessID;
-        public IntPtr th32DefaultHeapID;
-        public uint th32ModuleID, cntThreads, th32ParentProcessID;
-        public int pcPriClassBase;
-        public uint dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
-    }
+    public const uint EVENT_OBJECT_SHOW = 0x8002;
+    public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
-
-    [DllImport("kernel32.dll")]
-    static extern bool CloseHandle(IntPtr handle);
-
-    /// <summary>
-    /// "Top" processes of an exe: ones not started by another copy of the same exe. For Chromium
-    /// apps like Spotify that's the main process plus any fresh launch (e.g. from the Start menu).
-    /// </summary>
-    public static HashSet<uint> RootProcesses(string exeName)
-    {
-        var all = new Dictionary<uint, uint>(); // pid -> parent, for exeName only
-        var snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
-        if (snap == -1) return [];
-        try
-        {
-            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            for (var ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
-                if (string.Equals(e.szExeFile, exeName, StringComparison.OrdinalIgnoreCase)) all[e.th32ProcessID] = e.th32ParentProcessID;
-        }
-        finally { CloseHandle(snap); }
-        return all.Where(p => !all.ContainsKey(p.Value)).Select(p => p.Key).ToHashSet();
-    }
+    /// <summary>Has Windows call back, on this thread, when something happens to any window.</summary>
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc callback, uint pid, uint thread, uint flags);
 
     /// <summary>Dark title bar to match the UI (Windows 10 20H1+ / 11).</summary>
     public static void UseDarkTitleBar(IntPtr hwnd)
@@ -103,22 +68,20 @@ static partial class NativeMethods
         DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref on, sizeof(int));
     }
 
-    /// <summary>
-    /// Top-level, unowned, captioned windows of the given processes — i.e. their main windows,
-    /// not tray menus or tooltips.
-    /// </summary>
+    /// <summary>A top-level, unowned, captioned window: an app's main window, not a tray menu or tooltip.</summary>
+    public static bool IsMainWindow(IntPtr hwnd, out uint pid)
+    {
+        GetWindowThreadProcessId(hwnd, out pid);
+        return GetWindow(hwnd, GW_OWNER) == IntPtr.Zero && (GetWindowLongPtr(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION && GetWindowTextLength(hwnd) > 0;
+    }
+
+    /// <summary>The main windows of the given processes.</summary>
     public static List<IntPtr> MainWindowsOf(HashSet<uint> pids, bool onlyVisible)
     {
         var found = new List<IntPtr>();
         EnumWindows((hwnd, _) =>
         {
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (!pids.Contains(pid)) return true;
-            if (onlyVisible && !IsWindowVisible(hwnd)) return true;
-            if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return true;
-            if ((GetWindowLongPtr(hwnd, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) return true;
-            if (GetWindowTextLength(hwnd) == 0) return true;
-            found.Add(hwnd);
+            if ((!onlyVisible || IsWindowVisible(hwnd)) && IsMainWindow(hwnd, out var pid) && pids.Contains(pid)) found.Add(hwnd);
             return true;
         }, IntPtr.Zero);
         return found;
