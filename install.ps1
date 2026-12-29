@@ -195,7 +195,8 @@ function Install-Maestro {
     Write-Host "Maestro $($info.ProductVersion.Split('+')[0]) is installed." -ForegroundColor Green
     Write-Host '  Open it from the Start menu (search "Maestro"), with Win+R "maestro", or by typing `maestro` in a terminal.'
     Write-Host '  Uninstall from Settings > Apps, or with -Uninstall.'
-    if (-not $NoLaunch) { Start-Process $exe }
+    # Through Explorer, so Maestro isn't killed along with whatever ran this script (an AI agent, a terminal).
+    if (-not $NoLaunch) { Start-Process explorer.exe "`"$exe`"" }
 }
 
 # Everything runs inside the function, so `irm | iex` doesn't change settings in your PowerShell window.

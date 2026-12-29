@@ -149,8 +149,9 @@ static class Agent
         }
         catch (TimeoutException)
         {
-            // Not running: open it like the user would. Shell-started, so it doesn't hold on to our stdin/stdout.
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true })?.Dispose();
+            // Not running: open it like the user would. Through Explorer, so it doesn't hold on to our stdin/stdout, and
+            // isn't killed along with the agent's other processes when the agent closes.
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Environment.ProcessPath}\"") { UseShellExecute = true })?.Dispose();
         }
         try
         {
